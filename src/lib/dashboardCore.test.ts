@@ -8,6 +8,7 @@ import {
   canClaimPublicSlug,
   canUnlinkSocialProvider,
   detectAvatarMimeAndValidate,
+  evaluateVzMailActivationRequest,
   filterEcosystemServices,
   generatePkceVerifier,
   getEcosystemCatalogStats,
@@ -242,4 +243,27 @@ test('ecosystem service catalog matches 64 total (37 live + 27 upcoming) and mul
   );
   assert.ok(searchDashboardActions('vz pay').some((x) => x.section === 'personal'));
   assert.ok(searchDashboardActions('ekosistem').some((x) => x.section === 'services'));
+});
+
+test('VZ Mail opt-in activation requires explicit terms consent and is idempotent when active', () => {
+  const denied = evaluateVzMailActivationRequest({
+    alreadyActivated: false,
+    acceptTerms: false,
+  });
+  assert.equal(denied.allowed, false);
+  assert.equal(denied.reason, 'VZMAIL_CONSENT_REQUIRED');
+
+  const allowed = evaluateVzMailActivationRequest({
+    alreadyActivated: false,
+    acceptTerms: true,
+  });
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.alreadyActivated, false);
+
+  const already = evaluateVzMailActivationRequest({
+    alreadyActivated: true,
+    acceptTerms: false,
+  });
+  assert.equal(already.allowed, true);
+  assert.equal(already.alreadyActivated, true);
 });

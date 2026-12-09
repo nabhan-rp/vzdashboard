@@ -77,6 +77,8 @@ export interface DashboardUser {
   id: string;
   username: string;
   vzMail: string;
+  vzMailActivated: boolean;
+  vzMailActivatedAt: string | null;
   primaryEmail: string;
   primaryEmailVerified: boolean;
   displayName: string;
@@ -229,9 +231,15 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     CONSECUTIVE_SEPARATOR: 'Hindari dua tanda baca berurutan.',
     RESERVED: 'Nama ini dicadangkan sistem dan tidak dapat digunakan.',
     SLUG_TAKEN: 'Slug profil publik ini sudah dipakai pengguna lain.',
-    SLUG_RETIRED: 'Slug ini pernah digunakan sebelumnya dan dikunci permanen untuk mencegah penyalahgunaan.',
+    SLUG_RETIRED: 'Nama atau slug ini pernah digunakan sebelumnya dan dikunci permanen untuk mencegah penyalahgunaan.',
+    USERNAME_RETIRED: 'Nama pengguna ini pernah digunakan sebelumnya dan dikunci permanen agar tidak dipakai ulang.',
+    TAKEN: 'Nama pengguna ini sudah digunakan akun lain.',
     USERNAME_TAKEN: 'Nama pengguna ini sudah digunakan.',
+    INVALID_USERNAME: 'Format nama pengguna tidak valid.',
+    NOT_ELIGIBLE: 'Hak penggantian nama pengguna 1× sudah digunakan atau tidak tersedia untuk akun ini.',
     USERNAME_CLAIM_NOT_ELIGIBLE: 'Penggantian nama pengguna 1× sudah digunakan atau tidak tersedia untuk akun ini.',
+    VZMAIL_CONSENT_REQUIRED: 'Centang persetujuan Persyaratan Layanan dan Kebijakan Privasi sebelum mengaktifkan VZ Mail.',
+    ACCOUNTS_SYNC_UNAVAILABLE: 'Layanan identitas utama sedang tidak dapat dijangkau. Coba lagi sebentar.',
     INVALID_URL: 'Masukkan alamat situs web yang valid (diawali https://).',
     BILLING_ADDRESS_REQUIRED: 'Alamat baris 1 minimal 5 karakter.',
     BILLING_CITY_REQUIRED: 'Kota atau kabupaten wajib diisi.',
@@ -268,9 +276,15 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     CONSECUTIVE_SEPARATOR: 'Avoid consecutive punctuation characters.',
     RESERVED: 'This name is reserved and unavailable.',
     SLUG_TAKEN: 'This public profile slug is already taken.',
-    SLUG_RETIRED: 'This slug was previously used and is permanently locked against reuse.',
+    SLUG_RETIRED: 'This name or slug was previously used and is permanently locked against reuse.',
+    USERNAME_RETIRED: 'This username was previously used and is permanently locked against reuse.',
+    TAKEN: 'This username is already taken by another account.',
     USERNAME_TAKEN: 'This username is already taken.',
+    INVALID_USERNAME: 'Enter a valid username format.',
+    NOT_ELIGIBLE: 'One-time username claim has already been used or is unavailable for this account.',
     USERNAME_CLAIM_NOT_ELIGIBLE: 'One-time username claim has already been used or is unavailable.',
+    VZMAIL_CONSENT_REQUIRED: 'Please accept the Terms of Service and Privacy Policy before activating VZ Mail.',
+    ACCOUNTS_SYNC_UNAVAILABLE: 'Primary identity service is temporarily unreachable. Please try again shortly.',
     INVALID_URL: 'Enter a valid website URL starting with https://.',
     BILLING_ADDRESS_REQUIRED: 'Address line 1 must be at least 5 characters.',
     BILLING_CITY_REQUIRED: 'City is required.',

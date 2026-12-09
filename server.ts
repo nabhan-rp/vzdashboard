@@ -26,6 +26,7 @@ import {
   canClaimPublicSlug,
   canUnlinkSocialProvider,
   detectAvatarMimeAndValidate,
+  evaluateVzMailActivationRequest,
   generatePkceVerifier,
   sanitizePublicSlug,
   sanitizePublicUrl,
@@ -55,6 +56,8 @@ interface PreviewDashboardState {
   id: string;
   username: string;
   vzMail: string;
+  vzMailActivated: boolean;
+  vzMailActivatedAt: string | null;
   primaryEmail: string;
   primaryEmailVerified: boolean;
   displayName: string;
@@ -152,6 +155,8 @@ function createSeededState(): PreviewDashboardState {
     id: 'vzu_8f4c92a1e7b30d54',
     username: 'nadia.putri',
     vzMail: 'nadia.putri@imy.li',
+    vzMailActivated: false,
+    vzMailActivatedAt: null,
     primaryEmail: 'nadia.santoso@gmail.com',
     primaryEmailVerified: true,
     displayName: 'Nadia Putri Santoso',
@@ -377,6 +382,8 @@ function serializeDashboardUser(state: PreviewDashboardState) {
     id: state.id,
     username: state.username,
     vzMail: state.vzMail,
+    vzMailActivated: state.vzMailActivated,
+    vzMailActivatedAt: state.vzMailActivatedAt,
     primaryEmail: state.primaryEmail,
     primaryEmailVerified: state.primaryEmailVerified,
     displayName: state.displayName || fullName,
@@ -654,6 +661,29 @@ async function startServer() {
     res.json({ ok: true, user: serializeDashboardUser(state) });
   });
 
+  app.post('/api/dashboard/vzmail/activate', (req, res) => {
+    const body = req.body as { acceptTerms?: boolean };
+    const decision = evaluateVzMailActivationRequest({
+      alreadyActivated: state.vzMailActivated,
+      acceptTerms: body.acceptTerms === true,
+    });
+    if (!decision.allowed) {
+      res.status(400).json({ ok: false, error: decision.reason || 'VZMAIL_CONSENT_REQUIRED' });
+      return;
+    }
+    if (!state.vzMailActivated) {
+      state.vzMailActivated = true;
+      state.vzMailActivatedAt = new Date().toISOString();
+      pushActivity(
+        state,
+        'vzmail_activate',
+        `Mengaktifkan kotak masuk VZ Mail (${state.vzMail})`,
+        `Activated VZ Mail inbox (${state.vzMail})`
+      );
+    }
+    res.json({ ok: true, user: serializeDashboardUser(state) });
+  });
+
   app.put('/api/dashboard/billing', (req, res) => {
     const check = validateBillingProfile(req.body as Partial<BillingProfileInput>);
     if (!check.valid) {
@@ -674,17 +704,30 @@ async function startServer() {
   // Read-Only Unified Ecosystem Services Overview (scoped strictly to authenticated user)
   app.get('/api/dashboard/services/overview', (_req, res) => {
     const seededMap: Record<string, Omit<ServiceUserSnapshot, 'serviceId'>> = {
-      mail: {
-        connected: true,
-        hasActivity: true,
-        summaryId: `Kotak surat aktif: ${state.vzMail} · 2 pesan belum dibaca`,
-        summaryEn: `Active inbox: ${state.vzMail} · 2 unread messages`,
-        highlights: [
-          { labelId: 'Alamat surat', labelEn: 'Mailbox', value: state.vzMail },
-          { labelId: 'Pesan belum dibaca', labelEn: 'Unread messages', value: '2' },
-        ],
-        lastActivityAt: '2026-12-09T02:15:00.000Z',
-      },
+      mail: state.vzMailActivated
+        ? {
+            connected: true,
+            hasActivity: true,
+            summaryId: `Kotak surat aktif: ${state.vzMail} · 2 pesan belum dibaca`,
+            summaryEn: `Active inbox: ${state.vzMail} · 2 unread messages`,
+            highlights: [
+              { labelId: 'Alamat surat', labelEn: 'Mailbox', value: state.vzMail },
+              { labelId: 'Status aktivasi', labelEn: 'Activation status', value: 'Aktif' },
+              { labelId: 'Pesan belum dibaca', labelEn: 'Unread messages', value: '2' },
+            ],
+            lastActivityAt: state.vzMailActivatedAt || '2026-12-09T02:15:00.000Z',
+          }
+        : {
+            connected: true,
+            hasActivity: false,
+            summaryId: `${state.vzMail} sudah di-reserve · Belum diaktifkan (Opt-in di Info Pribadi atau VZ Mail)`,
+            summaryEn: `${state.vzMail} is reserved for you · Not yet activated (Opt-in required)`,
+            highlights: [
+              { labelId: 'Alamat dicadangkan', labelEn: 'Reserved address', value: state.vzMail },
+              { labelId: 'Status aktivasi', labelEn: 'Activation status', value: 'Belum diaktifkan' },
+            ],
+            lastActivityAt: null,
+          },
       links: {
         connected: true,
         hasActivity: true,

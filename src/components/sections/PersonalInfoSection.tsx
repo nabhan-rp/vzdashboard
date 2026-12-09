@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Check, Copy, Lock, Trash2 } from 'lucide-react';
+import { Camera, Check, Copy, ExternalLink, Lock, Mail, Trash2 } from 'lucide-react';
 import {
   apiRequest,
   translateError,
@@ -85,6 +85,12 @@ export function PersonalInfoSection({
   const [claimCandidate, setClaimCandidate] = useState('');
   const [claimError, setClaimError] = useState('');
   const [claiming, setClaiming] = useState(false);
+
+  // Explicit Opt-In VZ Mail (@imy.li) activation modal
+  const [mailOptInOpen, setMailOptInOpen] = useState(false);
+  const [mailConsentAccepted, setMailConsentAccepted] = useState(false);
+  const [mailOptInError, setMailOptInError] = useState('');
+  const [activatingMail, setActivatingMail] = useState(false);
 
   // VZ Pay billing profile form state
   const [billing, setBilling] = useState<BillingProfileInput>(user.billing);
@@ -211,6 +217,36 @@ export function PersonalInfoSection({
       );
     } finally {
       setClaiming(false);
+    }
+  }
+
+  async function handleActivateVzMail(e: React.FormEvent) {
+    e.preventDefault();
+    setMailOptInError('');
+    if (!mailConsentAccepted) {
+      setMailOptInError(translateError('VZMAIL_CONSENT_REQUIRED', locale));
+      return;
+    }
+    setActivatingMail(true);
+    try {
+      const resp = await apiRequest<{ user: DashboardUser }>('/api/dashboard/vzmail/activate', {
+        method: 'POST',
+        body: { acceptTerms: true },
+      });
+      if (!resp.ok || !resp.data.user) {
+        setMailOptInError(translateError(resp.data.error, locale));
+        return;
+      }
+      onUserUpdated(resp.data.user);
+      setMailOptInOpen(false);
+      setMailConsentAccepted(false);
+      setNotice(
+        locale === 'id'
+          ? `Kotak masuk VZ Mail (${resp.data.user.vzMail}) berhasil diaktifkan.`
+          : `VZ Mail inbox (${resp.data.user.vzMail}) has been activated.`
+      );
+    } finally {
+      setActivatingMail(false);
     }
   }
 
@@ -385,7 +421,43 @@ export function PersonalInfoSection({
             )
           }
         />
-        <SettingRow label={t.vzMailLabel} value={user.vzMail} />
+        <SettingRow
+          label={t.vzMailLabel}
+          value={user.vzMail}
+          secondaryText={
+            user.vzMailActivated
+              ? locale === 'id'
+                ? 'Kotak masuk aktif · siap menerima dan mengirim pesan di mail.vz.gay'
+                : 'Inbox active · ready to send and receive messages on mail.vz.gay'
+              : locale === 'id'
+              ? 'Alamat sudah dicadangkan untuk akun Anda · Belum diaktifkan (Opt-in)'
+              : 'Address reserved for your account · Not yet activated (Opt-in)'
+          }
+          action={
+            user.vzMailActivated ? (
+              <a
+                href="https://mail.vz.gay"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+              >
+                <span>{locale === 'id' ? 'Buka VZ Mail' : 'Open VZ Mail'}</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <SecondaryButton
+                onClick={() => {
+                  setMailOptInError('');
+                  setMailConsentAccepted(false);
+                  setMailOptInOpen(true);
+                }}
+              >
+                <Mail className="h-3.5 w-3.5" />
+                <span>{locale === 'id' ? 'Aktifkan VZ Mail' : 'Activate VZ Mail'}</span>
+              </SecondaryButton>
+            )
+          }
+        />
         <SettingRow
           label={t.primaryEmailLabel}
           value={user.primaryEmail}
@@ -622,6 +694,123 @@ export function PersonalInfoSection({
             <SecondaryButton onClick={() => setClaimOpen(false)}>{t.cancel}</SecondaryButton>
             <PrimaryButton type="submit" loading={claiming}>
               {t.save}
+            </PrimaryButton>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Explicit Opt-In VZ Mail (@imy.li) Activation Modal */}
+      <ModalDialog
+        open={mailOptInOpen}
+        title={locale === 'id' ? 'Aktifkan kotak masuk VZ Mail' : 'Activate VZ Mail inbox'}
+        onClose={() => setMailOptInOpen(false)}
+      >
+        <form onSubmit={handleActivateVzMail} className="space-y-4">
+          <div className="rounded-xl border border-[#E0E2E0] bg-[#F8FAFD] px-4 py-3 dark:border-[#2E3440] dark:bg-[#14171D]">
+            <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+              {locale === 'id' ? 'Alamat yang dicadangkan untuk Anda' : 'Reserved address for your account'}
+            </p>
+            <p className="mt-0.5 font-mono text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+              {user.vzMail}
+            </p>
+          </div>
+
+          <p className="text-sm leading-relaxed text-[#444746] dark:text-[#9AA0A6]">
+            {locale === 'id'
+              ? 'Bagian sebelum @ sudah resmi dicadangkan untuk Akun VZ Anda agar tidak dipakai orang lain. Kotak masuk VZ Mail baru aktif setelah Anda memberikan persetujuan di bawah ini.'
+              : 'Your handle before @ is already reserved exclusively for your VZ Account. Your VZ Mail inbox will only be activated once you opt in below.'}
+          </p>
+
+          {user.oneTimeUsernameEligible && (
+            <div className="rounded-xl border border-[#D3E3FD] bg-[#F0F4F9] px-4 py-3 text-xs leading-relaxed text-[#041E49] dark:border-[#2A3F66] dark:bg-[#162135] dark:text-[#C2E7FF]">
+              <p>
+                {locale === 'id'
+                  ? `Anda masih memiliki hak 1× ganti nama pengguna sebelum memakai ${user.vzMail} secara aktif.`
+                  : `You still have a 1× permanent username claim available before activating ${user.vzMail}.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setMailOptInOpen(false);
+                  setClaimError('');
+                  setClaimOpen(true);
+                }}
+                className="mt-1.5 font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+              >
+                {locale === 'id'
+                  ? 'Ganti nama pengguna dulu (1×)'
+                  : 'Change username first (1×)'}
+              </button>
+            </div>
+          )}
+
+          {mailOptInError && <ErrorBanner message={mailOptInError} />}
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#E0E2E0] p-3.5 text-xs leading-relaxed text-[#1F1F1F] transition-colors hover:bg-[#F8FAFD] dark:border-[#2E3440] dark:text-[#E8EAED] dark:hover:bg-[#222834]">
+            <input
+              type="checkbox"
+              checked={mailConsentAccepted}
+              onChange={(e) => {
+                setMailConsentAccepted(e.target.checked);
+                if (e.target.checked) setMailOptInError('');
+              }}
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#747775] accent-[#0B57D0]"
+            />
+            <span>
+              {locale === 'id' ? (
+                <>
+                  Saya menyetujui pengaktifan kotak masuk{' '}
+                  <strong className="font-medium">{user.vzMail}</strong> serta menerima{' '}
+                  <a
+                    href="https://vz.gay/legal/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+                  >
+                    Persyaratan Layanan
+                  </a>{' '}
+                  dan{' '}
+                  <a
+                    href="https://vz.gay/legal/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+                  >
+                    Kebijakan Privasi
+                  </a>{' '}
+                  VZ.
+                </>
+              ) : (
+                <>
+                  I opt in to activate the <strong className="font-medium">{user.vzMail}</strong>{' '}
+                  inbox and accept the VZ{' '}
+                  <a
+                    href="https://vz.gay/legal/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+                  >
+                    Terms of Service
+                  </a>{' '}
+                  and{' '}
+                  <a
+                    href="https://vz.gay/legal/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+                  >
+                    Privacy Policy
+                  </a>
+                  .
+                </>
+              )}
+            </span>
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <SecondaryButton onClick={() => setMailOptInOpen(false)}>{t.cancel}</SecondaryButton>
+            <PrimaryButton type="submit" loading={activatingMail} disabled={!mailConsentAccepted}>
+              {locale === 'id' ? 'Aktifkan VZ Mail' : 'Activate VZ Mail'}
             </PrimaryButton>
           </div>
         </form>

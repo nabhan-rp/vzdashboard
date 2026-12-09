@@ -352,11 +352,11 @@ export function SettingRow({
         {icon && (
           <span className="mt-0.5 shrink-0 text-[#444746] dark:text-[#9AA0A6] sm:mt-0">{icon}</span>
         )}
-        <div className="grid min-w-0 flex-1 grid-cols-1 gap-1 sm:grid-cols-12 sm:items-center sm:gap-4">
-          <span className="text-xs font-medium uppercase tracking-wide text-[#5F6368] dark:text-[#9AA0A6] sm:col-span-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-6">
+          <span className="text-xs font-medium uppercase tracking-wide text-[#5F6368] dark:text-[#9AA0A6] sm:w-48 sm:shrink-0">
             {label}
           </span>
-          <div className="min-w-0 sm:col-span-8">
+          <div className="min-w-0 flex-1">
             {value && (
               <div className="break-words text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
                 {value}

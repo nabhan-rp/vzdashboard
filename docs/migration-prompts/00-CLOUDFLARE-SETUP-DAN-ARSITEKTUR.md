@@ -6,8 +6,10 @@ Dokumen ini adalah panduan pusat untuk menjalankan portal **`myaccount.vz.gay` (
 
 ## 1. Prinsip Arsitektur Utama
 
-1. **Single Source of Truth Identitas (`accounts.vz.gay`)**
+1. **Single Source of Truth Identitas (`accounts.vz.gay`) & Handle Reservation vs. Opt-In VZ Mail (`@imy.li`)**
    - Hanya `vzaccounts` (`accounts.vz.gay`) yang menerbitkan sesi autentikasi, token OIDC/OAuth 2.0 (PKCE), dan mengelola kredensial (password, 2FA TOTP, Passkey, social login).
+   - Setiap Akun VZ langsung mencadangkan (*reserve*) handle `@username` beserta alamat `username@imy.li` agar tidak diambil pihak lain, tetapi kotak masuk VZ Mail **tidak aktif otomatis (`vz_mail_activated = 0`)** hingga pengguna secara sadar menyetujui Syarat & Ketentuan serta Kebijakan Privasi (di form daftar manual `accounts.vz.gay`, lewat dasbor `myaccount.vz.gay`, atau nanti saat membuka `mail.vz.gay`).
+   - Mutasi klaim perubahan username 1× (`POST /api/dashboard/username/claim`) dan aktivasi opt-in VZ Mail (`POST /api/dashboard/vzmail/activate`) di `myaccount.vz.gay` didelegasikan langsung ke `vzaccounts` via Service Binding (`POST /internal/v1/username/claim` & `POST /internal/v1/mail/activate`), sekaligus menyinkronkan tombstone `retired_usernames` dan status `vz_mail_activated` dari `POST /internal/v1/security/overview` + `/oauth/userinfo`.
    - `vzdashboard` (`myaccount.vz.gay`) dan seluruh layanan berakun di ekosistem VZ bertindak sebagai **OIDC Public/Confidential Client** ke `accounts.vz.gay`.
 
 2. **Parent-Worker Multiplexing (1 Worker → Multi-Subdomain Card) & Strictly Read-Only**
@@ -35,7 +37,7 @@ Dokumen ini adalah panduan pusat untuk menjalankan portal **`myaccount.vz.gay` (
    - Karena sebagian besar repo VZ sebelumnya menggunakan Auth0 (`auth0|...`, `google-oauth2|...`), setiap layanan dan `vzdashboard` membaca kandidat identitas secara bersamaan via `buildUserIdentityCandidates`:
      1. `vzSub` (sub baru dari `accounts.vz.gay`)
      2. `legacyAuth0Sub` (disimpan di `user_profiles.legacy_auth0_sub` saat migrasi)
-     3. `primaryEmail` & `vzMail` (`username@vz.gay`)
+     3. `primaryEmail` & `vzMail` (`username@imy.li`)
    - Data lama milik pengguna di seluruh layanan (dokumen VZ Desk, skor VZ Games, bio VZ Links, post VZ Menfess, dll.) **tidak hilang** saat beralih dari Auth0 ke `accounts.vz.gay`.
 
 4. **Pemisahan Database Penagihan (`vzpay-billing-db`) vs. Payment Gateway (`vzpay-db`)**
@@ -56,9 +58,12 @@ wrangler d1 create vzdashboard-db
 # 1b. Buat database D1 khusus profil alamat penagihan VZ Pay (`BILLING_DB`)
 wrangler d1 create vzpay-billing-db
 
-# 2. Terapkan kedua schema D1
+# 2. Terapkan kedua schema D1 (database baru)
 wrangler d1 execute vzdashboard-db --remote --file=./cloudflare/schema.sql
 wrangler d1 execute vzpay-billing-db --remote --file=./cloudflare/schema-billing.sql
+
+# 2b. Jika vzdashboard-db sudah pernah dibuat sebelumnya, tambahkan kolom opt-in VZ Mail:
+wrangler d1 execute vzdashboard-db --remote --command="ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated INTEGER NOT NULL DEFAULT 0; ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated_at TEXT DEFAULT NULL;"
 
 # 3. Buat KV Namespace untuk sesi OIDC PKCE & rate limit
 wrangler kv namespace create DASHBOARD_KV
@@ -92,12 +97,12 @@ Tambahkan `myaccount.vz.gay` sebagai klien OIDC resmi di `vzaccounts`:
 
 ### D. Mengaktifkan Service Bindings Layanan VZ di `/wrangler.toml`
 
-Di `/wrangler.toml`, binding `VZACCOUNTS` (`vzaccounts`) dan `VZMAIL` (`vzmail`) sudah aktif secara default. Setelah masing-masing Worker layanan lain dideploy dengan endpoint `GET /internal/v1/user-summary?serviceId=<id>&domain=<domain>`, cukup **uncomment** blok `[[services]]` di `/wrangler.toml` sesuai nama Worker aslinya:
+Di `/wrangler.toml`, binding **`VZACCOUNTS` (`vzaccounts`)** sudah aktif secara default. Binding **`VZMAIL` (`vzmail`)** sengaja di-comment (opsional, selaras dengan `vzaccounts`) agar proses deploy tidak gagal sebelum repo `vzmail` selesai dimigrasi. Setelah `vzmail` atau masing-masing Worker layanan lain dideploy dengan endpoint `GET /internal/v1/user-summary?serviceId=<id>&domain=<domain>`, cukup **uncomment** blok `[[services]]` di `/wrangler.toml` sesuai nama Worker aslinya:
 
 | Binding di `vzdashboard` | Nama Worker Cloudflare | Kartu Subdomain yang Dilayani |
 |---|---|---|
 | `VZACCOUNTS` | `vzaccounts` | `accounts.vz.gay` |
-| `VZMAIL` | `vzmail` | `mail` (`mail.vz.gay`), `links` (`links.vz.gay`, `imy.li`) |
+| `VZMAIL` *(opsional)* | `vzmail` | `mail` (`mail.vz.gay`), `links` (`links.vz.gay`, `imy.li`) |
 | `VZDESK` | `vzdesk` | `desk` (`desk.vz.gay`, `docs/sheets/forms.vz.gay`) |
 | `VZRTC` | `vzrtc` | `realtime-comm-group` (`rtc/talk/room/cast.vz.gay`) |
 | `VZFILES` | `vzfiles` | `files` (`files.vz.gay`) |

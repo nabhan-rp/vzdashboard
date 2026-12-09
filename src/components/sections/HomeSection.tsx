@@ -279,15 +279,35 @@ export function HomeSection({ user, locale, snapshots, onNavigate }: HomeSection
                   {locale === 'id' ? 'Identitas & VZ Mail' : 'Identity & VZ Mail'}
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-[#444746] dark:text-[#9AA0A6]">
-                  {locale === 'id'
-                    ? 'Satu identitas tetap yang terhubung otomatis ke kotak surat @imy.li dan seluruh layanan VZ.'
-                    : 'One permanent identity connected automatically to your @imy.li inbox and all VZ services.'}
+                  {user.vzMailActivated
+                    ? locale === 'id'
+                      ? 'Satu identitas tetap yang terhubung ke kotak surat @imy.li aktif dan seluruh layanan VZ.'
+                      : 'One permanent identity connected to your active @imy.li inbox and all VZ services.'
+                    : locale === 'id'
+                    ? 'Nama pengguna & alamat @imy.li sudah dicadangkan untuk Anda. Aktifkan VZ Mail kapan saja lewat persetujuan opt-in.'
+                    : 'Your username & @imy.li address are reserved for you. Activate VZ Mail anytime with opt-in consent.'}
                 </p>
               </div>
               <Mail className="h-9 w-9 shrink-0 text-[#0B57D0] dark:text-[#8AB4F8]" />
             </div>
             <p className="mt-4 truncate text-xs text-[#444746] dark:text-[#9AA0A6]">
               <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">{user.vzMail}</span>
+              {' · '}
+              <span
+                className={
+                  user.vzMailActivated
+                    ? 'font-medium text-[#137333] dark:text-[#81C995]'
+                    : 'text-[#5F6368] dark:text-[#9AA0A6]'
+                }
+              >
+                {user.vzMailActivated
+                  ? locale === 'id'
+                    ? 'Aktif'
+                    : 'Active'
+                  : locale === 'id'
+                  ? 'Di-reserve (belum aktif)'
+                  : 'Reserved (not activated)'}
+              </span>
               {' · '}
               <span className="font-mono">{user.id}</span>
             </p>

@@ -402,6 +402,23 @@ export async function buildAccountsAuthorizeUrl(params: {
   return url.toString();
 }
 
+export function evaluateVzMailActivationRequest(params: {
+  alreadyActivated: boolean;
+  acceptTerms: boolean;
+}): {
+  allowed: boolean;
+  alreadyActivated: boolean;
+  reason?: 'VZMAIL_CONSENT_REQUIRED';
+} {
+  if (params.alreadyActivated) {
+    return { allowed: true, alreadyActivated: true };
+  }
+  if (!params.acceptTerms) {
+    return { allowed: false, alreadyActivated: false, reason: 'VZMAIL_CONSENT_REQUIRED' };
+  }
+  return { allowed: true, alreadyActivated: false };
+}
+
 // ============================================================================
 // Strict Read-Only Cross-Service D1 Query Guard & Dual-Identity Resolution
 // ============================================================================

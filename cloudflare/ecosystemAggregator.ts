@@ -87,6 +87,7 @@ export interface UserIdentityContext {
   legacyAuth0Sub: string | null;
   primaryEmail: string;
   vzMail: string;
+  vzMailActivated?: boolean;
   publicSlug: string;
   billingCity: string;
   billingCurrency: 'IDR' | 'USD';
@@ -563,6 +564,22 @@ export async function aggregateUserEcosystemOverview(
         summaryId: 'Portal eksternal · buka langsung untuk mengelola akun Anda',
         summaryEn: 'External portal · open directly to manage your account',
         highlights: [],
+        lastActivityAt: null,
+      };
+    }
+
+    // 4b. VZ Mail opt-in guard: if user hasn't opted in yet, report reserved handle status cleanly
+    if (svc.id === 'mail' && identity.vzMailActivated === false) {
+      return {
+        serviceId: svc.id,
+        connected: true,
+        hasActivity: false,
+        summaryId: `${identity.vzMail} sudah di-reserve · Belum diaktifkan (Opt-in di Info pribadi atau VZ Mail)`,
+        summaryEn: `${identity.vzMail} is reserved for you · Not yet activated (Opt-in required)`,
+        highlights: [
+          { labelId: 'Alamat dicadangkan', labelEn: 'Reserved address', value: identity.vzMail },
+          { labelId: 'Status aktivasi', labelEn: 'Activation status', value: 'Belum diaktifkan' },
+        ],
         lastActivityAt: null,
       };
     }

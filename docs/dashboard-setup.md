@@ -23,17 +23,20 @@ Salin kedua `database_id` (`DASHBOARD_DB` dan `BILLING_DB`) serta `id` KV yang d
 ## 2. Jalankan Migrasi Skema D1
 
 ```bash
-# Migrasi database profil & privasi dashboard
+# Migrasi database profil & privasi dashboard (database baru)
 wrangler d1 execute vzdashboard-db --remote --file=./cloudflare/schema.sql
+
+# Upgrade database vzdashboard-db yang sudah ada sebelumnya (menambah status opt-in VZ Mail)
+wrangler d1 execute vzdashboard-db --remote --command="ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated INTEGER NOT NULL DEFAULT 0; ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated_at TEXT DEFAULT NULL;"
 
 # Migrasi database profil alamat penagihan VZ Pay (`BILLING_DB`)
 wrangler d1 execute vzpay-billing-db --remote --file=./cloudflare/schema-billing.sql
 ```
 
 Tabel di `vzdashboard-db` (`DASHBOARD_DB`, konsisten memakai `owner_sub`):
-- `dashboard_profiles` — Biodata lengkap, `legacy_auth0_sub` (untuk resolusi data Auth0 lama), referensi key R2 avatar, preferensi bahasa/tema, status klaim username 1×, status penonaktifan.
+- `dashboard_profiles` — Biodata lengkap, `legacy_auth0_sub` (untuk resolusi data Auth0 lama), referensi key R2 avatar, preferensi bahasa/tema, status opt-in VZ Mail (`vz_mail_activated`, `vz_mail_activated_at`), status klaim username 1×, dan status penonaktifan.
 - `public_profile_settings` — Pengaturan halaman publik `profile.vz.gay/$slug` (slug aktif, visibilitas, indeks mesin pencari, bio, sakelar visibilitas per-bidang).
-- `profile_slug_tombstones` — Catatan slug & username lama yang dikunci permanen agar tidak dapat didaftarkan ulang oleh orang lain.
+- `profile_slug_tombstones` — Catatan slug & username lama yang dikunci permanen (sinkron dengan `retired_usernames` di `vzaccounts`) agar tidak dapat didaftarkan ulang oleh orang lain.
 - `user_device_sessions` — Daftar perangkat & sesi aktif (termasuk `revoked` & `revoked_at`).
 - `user_connected_apps` — Daftar aplikasi ekosistem & pihak ketiga yang terhubung.
 - `dashboard_activity_logs` — Riwayat aktivitas keamanan & perubahan profil.
@@ -55,9 +58,9 @@ Catatan penting:
 ## 4. Service Bindings & Kebijakan Strictly Read-Only (`wrangler.toml`)
 
 - **Aktif bawaan:**
-  - `VZACCOUNTS` → Worker `vzaccounts` (`accounts.vz.gay`)
-  - `VZMAIL` → Worker `vzmail` (`mail.vz.gay`, `links.vz.gay`, `imy.li`)
-- **Siap aktifkan (uncomment setelah migrasi tiap repo):**
+  - `VZACCOUNTS` → Worker `vzaccounts` (`accounts.vz.gay`) — dipakai untuk hidrasi status keamanan/metode login (`POST /internal/v1/security/overview`), sinkronisasi klaim username 1× & tombstone (`POST /internal/v1/username/claim`), serta aktivasi opt-in kotak masuk VZ Mail (`POST /internal/v1/mail/activate`).
+- **Opsional — uncomment setelah repo masing-masing dimigrasi & dideploy:**
+  - `VZMAIL` → Worker `vzmail` (`mail.vz.gay`, `links.vz.gay`, `imy.li`). Sengaja di-comment di `wrangler.toml` (sama seperti di `vzaccounts`) agar deploy tidak gagal sebelum `vzmail` selesai dimigrasi.
   - Service Binding untuk layanan VZ lainnya di Cloudflare Workers (`vzdesk`, `vzfiles`, `vzconvert`, `vzrtc`, `vzbuilder`, `vz-codeplace`, `vzads`, `vz-ai`, `vzlibrary`, `vzjournal`, `vzculture`, `vzgreen`, `vzfithealth`, `vztour`, `vzgames`, `vz-app-play-hub`, `vzmenfess`, `vzforum`, `vzsupport`, `nurdb`, serta `vzprofile`, `vzpay`, & `vzplatform`).
   - `wonderplace` berjalan di hosting eksternal non-Cloudflare sehingga tidak memakai Service Binding.
 - **Fallback Read-Only D1 Opsional (`SVC_*_DB`):**
@@ -67,6 +70,7 @@ Catatan penting:
 
 - `POST /internal/v1/profile/public` (header `X-VZ-Internal-Secret`) → untuk `profile.vz.gay` (Next.js SSR).
 - `GET /internal/v1/billing/profile?ownerSub=<sub...>` (header `X-VZ-Internal-Secret`) → untuk `pay.vz.gay` membaca profil penagihan dari `vzpay-billing-db` secara *read-only* (atau bind langsung `vzpay-billing-db` secara *read-only*).
+- `POST /api/dashboard/username/claim` & `POST /api/dashboard/vzmail/activate` (sesi user aktif) → mendelegasikan mutasi identitas ke `vzaccounts` (`POST /internal/v1/username/claim` & `POST /internal/v1/mail/activate`) sebagai Single Source of Truth lalu menyinkronkan mirror `dashboard_profiles` dan `profile_slug_tombstones`.
 - `GET /api/dashboard/services/overview` (sesi user aktif) → mengagregasi ringkasan read-only seluruh 64 layanan VZ (37 aktif) milik user.
 - `GET /api/v1/platform/catalog` (publik, ber-cache) → katalog lengkap 64 layanan & daftar scope OAuth/OIDC untuk `platform.vz.gay` dan `dev.vz.gay`.
 

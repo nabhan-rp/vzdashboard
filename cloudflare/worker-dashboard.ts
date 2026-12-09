@@ -38,6 +38,7 @@ import {
   canClaimPublicSlug,
   canUnlinkSocialProvider,
   detectAvatarMimeAndValidate,
+  evaluateVzMailActivationRequest,
   generatePkceVerifier,
   sanitizePublicSlug,
   sanitizePublicUrl,
@@ -173,12 +174,14 @@ async function getSession(env: Env, request: Request): Promise<DashboardSession 
   }
 }
 
-async function callAccountsInternalRpc<T>(
+async function callAccountsInternalRpcDetailed<T>(
   env: Env,
   path: string,
   body: Record<string, unknown>
-): Promise<T | null> {
-  if (!env.VZACCOUNTS || !env.INTERNAL_RPC_SECRET) return null;
+): Promise<{ available: boolean; ok: boolean; status: number; data: (T & { error?: string }) | null }> {
+  if (!env.VZACCOUNTS || !env.INTERNAL_RPC_SECRET) {
+    return { available: false, ok: false, status: 503, data: null };
+  }
   try {
     const resp = await env.VZACCOUNTS.fetch(`https://vzaccounts.internal${path}`, {
       method: 'POST',
@@ -188,11 +191,20 @@ async function callAccountsInternalRpc<T>(
       },
       body: JSON.stringify(body),
     });
-    if (!resp.ok) return null;
-    return (await resp.json()) as T;
+    const parsed = (await resp.json().catch(() => null)) as (T & { error?: string }) | null;
+    return { available: true, ok: resp.ok, status: resp.status, data: parsed };
   } catch {
-    return null;
+    return { available: true, ok: false, status: 502, data: null };
   }
+}
+
+async function callAccountsInternalRpc<T>(
+  env: Env,
+  path: string,
+  body: Record<string, unknown>
+): Promise<T | null> {
+  const res = await callAccountsInternalRpcDetailed<T>(env, path, body);
+  return res.ok ? res.data : null;
 }
 
 async function logActivity(
@@ -258,11 +270,17 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     .bind(session.ownerSub)
     .all<Record<string, string>>();
 
-  // Hydrate security overview from accounts.vz.gay via Service Binding when available
+  // Hydrate identity & security overview from accounts.vz.gay (Single Source of Truth) via Service Binding
   const secRpc = await callAccountsInternalRpc<{
     ok: boolean;
     user?: Record<string, string | number | null>;
     methods?: Array<{ id: string; method_type: string; label: string; enabled: number; created_at: string }>;
+    retiredUsernames?: Array<{
+      username: string;
+      replaced_by_username: string | null;
+      reason: string;
+      retired_at: string;
+    }>;
   }>(env, '/internal/v1/security/overview', { userId: session.ownerSub });
 
   const secUser = secRpc?.user;
@@ -287,13 +305,72 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     }
   }
 
+  const resolvedUsername = String(secUser?.username || profile?.username || session.username);
+  const resolvedVzMail = String(secUser?.vz_mail || profile?.vz_mail || session.vzMail);
+  const resolvedVzMailActivated =
+    secUser && secUser.vz_mail_activated !== undefined
+      ? Boolean(secUser.vz_mail_activated)
+      : Boolean(profile?.vz_mail_activated);
+  const resolvedVzMailActivatedAt =
+    secUser?.vz_mail_activated_at
+      ? String(secUser.vz_mail_activated_at)
+      : profile?.vz_mail_activated_at
+      ? String(profile.vz_mail_activated_at)
+      : null;
+  const resolvedOneTimeEligible =
+    secUser && secUser.one_time_username_eligible !== undefined
+      ? Boolean(secUser.one_time_username_eligible)
+      : Boolean(profile?.one_time_username_eligible);
+  const resolvedOneTimeClaimedAt =
+    secUser?.one_time_username_claimed_at
+      ? String(secUser.one_time_username_claimed_at)
+      : profile?.one_time_username_claimed_at
+      ? String(profile.one_time_username_claimed_at)
+      : null;
+
+  // Merge retired usernames from vzaccounts-db with local profile_slug_tombstones
+  const mergedRetiredMap = new Map<
+    string,
+    {
+      slug: string;
+      ownerSub: string;
+      replacedBySlug: string | null;
+      reason: 'renamed' | 'username_claimed' | 'deleted';
+      retiredAt: string;
+    }
+  >();
+  for (const r of tombstonesRes.results ?? []) {
+    const slug = String(r.slug);
+    mergedRetiredMap.set(slug, {
+      slug,
+      ownerSub: String(r.owner_sub),
+      replacedBySlug: r.replaced_by_slug ? String(r.replaced_by_slug) : null,
+      reason: (r.reason as 'renamed' | 'username_claimed' | 'deleted') || 'renamed',
+      retiredAt: String(r.retired_at),
+    });
+  }
+  for (const r of secRpc?.retiredUsernames ?? []) {
+    const slug = String(r.username);
+    if (!mergedRetiredMap.has(slug)) {
+      mergedRetiredMap.set(slug, {
+        slug,
+        ownerSub: session.ownerSub,
+        replacedBySlug: r.replaced_by_username ? String(r.replaced_by_username) : null,
+        reason: (r.reason as 'renamed' | 'username_claimed' | 'deleted') || 'username_claimed',
+        retiredAt: String(r.retired_at),
+      });
+    }
+  }
+
   return {
     id: session.ownerSub,
-    username: String(profile?.username || session.username),
-    vzMail: String(profile?.vz_mail || session.vzMail),
-    primaryEmail: String(profile?.primary_email || session.primaryEmail),
-    primaryEmailVerified: true,
-    displayName: String(profile?.display_name || fullName || session.username),
+    username: resolvedUsername,
+    vzMail: resolvedVzMail,
+    vzMailActivated: resolvedVzMailActivated,
+    vzMailActivatedAt: resolvedVzMailActivatedAt,
+    primaryEmail: String(secUser?.primary_email || profile?.primary_email || session.primaryEmail),
+    primaryEmailVerified: secUser ? Boolean(secUser.primary_email_verified) : true,
+    displayName: String(profile?.display_name || fullName || resolvedUsername),
     firstName,
     middleName,
     lastName,
@@ -304,8 +381,8 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     customGender: String(profile?.custom_gender || ''),
     accountType: String(profile?.account_type || 'personal'),
     avatarUrl: avatarKey ? `/api/avatar/${encodeURIComponent(session.ownerSub)}/${encodeURIComponent(avatarKey)}` : null,
-    oneTimeUsernameEligible: Boolean(profile?.one_time_username_eligible),
-    oneTimeUsernameClaimedAt: profile?.one_time_username_claimed_at ? String(profile.one_time_username_claimed_at) : null,
+    oneTimeUsernameEligible: resolvedOneTimeEligible,
+    oneTimeUsernameClaimedAt: resolvedOneTimeClaimedAt,
     preferredLocale: profile?.preferred_locale === 'en' ? 'en' : 'id',
     preferredTheme:
       profile?.preferred_theme === 'dark' || profile?.preferred_theme === 'light'
@@ -353,13 +430,7 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
       showVzMail: Boolean(publicProfile?.show_vz_mail),
       showBirthdayMode: String(publicProfile?.show_birthday_mode || 'hidden'),
       socialLinks,
-      retiredSlugs: (tombstonesRes.results ?? []).map((r) => ({
-        slug: String(r.slug),
-        ownerSub: String(r.owner_sub),
-        replacedBySlug: r.replaced_by_slug ? String(r.replaced_by_slug) : null,
-        reason: (r.reason as 'renamed' | 'username_claimed' | 'deleted') || 'renamed',
-        retiredAt: String(r.retired_at),
-      })),
+      retiredSlugs: Array.from(mergedRetiredMap.values()),
     },
     devices: (devicesRes.results ?? []).map((d) => ({
       id: String(d.id),
@@ -643,6 +714,8 @@ export default {
         sub: string;
         preferred_username: string;
         vz_mail: string;
+        vz_mail_activated?: boolean;
+        one_time_username_eligible?: boolean;
         email: string;
         name?: string;
         given_name?: string;
@@ -652,15 +725,25 @@ export default {
         gender?: string;
       };
 
+      const vzMailActivatedInt = claims.vz_mail_activated ? 1 : 0;
+      const oneTimeEligibleInt = claims.one_time_username_eligible ? 1 : 0;
+
       // Upsert dashboard profile & default public profile settings keyed by permanent owner_sub
       await env.DASHBOARD_DB.prepare(
         `INSERT INTO dashboard_profiles (
-          owner_sub, username, vz_mail, primary_email, display_name,
+          owner_sub, username, vz_mail, vz_mail_activated, vz_mail_activated_at,
+          one_time_username_eligible, primary_email, display_name,
           first_name, middle_name, last_name, birth_date, gender
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(owner_sub) DO UPDATE SET
           username = excluded.username,
           vz_mail = excluded.vz_mail,
+          vz_mail_activated = excluded.vz_mail_activated,
+          vz_mail_activated_at = CASE
+            WHEN excluded.vz_mail_activated = 1 THEN COALESCE(dashboard_profiles.vz_mail_activated_at, CURRENT_TIMESTAMP)
+            ELSE dashboard_profiles.vz_mail_activated_at
+          END,
+          one_time_username_eligible = excluded.one_time_username_eligible,
           primary_email = excluded.primary_email,
           updated_at = CURRENT_TIMESTAMP`
       )
@@ -668,6 +751,9 @@ export default {
           claims.sub,
           claims.preferred_username,
           claims.vz_mail || `${claims.preferred_username}@imy.li`,
+          vzMailActivatedInt,
+          vzMailActivatedInt,
+          oneTimeEligibleInt,
           claims.email,
           claims.name || claims.preferred_username,
           claims.given_name || claims.preferred_username,
@@ -828,6 +914,149 @@ export default {
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
+      // One-Time Username Claim (Single Source of Truth delegated to `vzaccounts` via Service Binding)
+      if (path === '/api/dashboard/username/claim' && request.method === 'POST') {
+        const body = (await request.json()) as { username?: string };
+        const candidate = String(body.username ?? '').trim();
+        const check = validateUsername(candidate);
+        if (!check.valid) {
+          return json({ ok: false, error: check.reason || 'INVALID_USERNAME' }, 400);
+        }
+
+        const rpc = await callAccountsInternalRpcDetailed<{
+          ok: boolean;
+          user?: {
+            id: string;
+            username: string;
+            vzMail: string;
+            vzMailActivated: boolean;
+            oneTimeUsernameEligible: boolean;
+            oneTimeUsernameClaimedAt: string;
+          };
+          retiredUsername?: string | null;
+        }>(env, '/internal/v1/username/claim', {
+          userId: session.ownerSub,
+          username: check.normalized,
+        });
+
+        if (!rpc.available) {
+          return json({ ok: false, error: 'ACCOUNTS_SYNC_UNAVAILABLE' }, 503);
+        }
+        if (!rpc.ok || !rpc.data?.ok || !rpc.data.user) {
+          return json(
+            { ok: false, error: rpc.data?.error || 'DEFAULT' },
+            rpc.status >= 400 ? rpc.status : 400
+          );
+        }
+
+        const claimed = rpc.data.user;
+        if (rpc.data.retiredUsername) {
+          await env.DASHBOARD_DB.prepare(
+            `INSERT OR IGNORE INTO profile_slug_tombstones (slug, owner_sub, replaced_by_slug, reason)
+             VALUES (?, ?, ?, 'username_claimed')`
+          )
+            .bind(rpc.data.retiredUsername, session.ownerSub, claimed.username)
+            .run();
+        }
+
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles
+           SET username = ?, vz_mail = ?,
+               one_time_username_eligible = 0,
+               one_time_username_claimed_at = CURRENT_TIMESTAMP,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE owner_sub = ?`
+        )
+          .bind(claimed.username, claimed.vzMail, session.ownerSub)
+          .run();
+
+        // Keep active KV session in sync with newly claimed username & reserved @imy.li
+        const rawTok = readSessionToken(request);
+        if (rawTok) {
+          const updatedSession: DashboardSession = {
+            ...session,
+            username: claimed.username,
+            vzMail: claimed.vzMail,
+          };
+          await env.DASHBOARD_KV.put(
+            `dash_sess:${await sha256Hex(rawTok)}`,
+            JSON.stringify(updatedSession),
+            { expirationTtl: 60 * 60 * 24 * 14 }
+          );
+          session.username = claimed.username;
+          session.vzMail = claimed.vzMail;
+        }
+
+        await logActivity(
+          env,
+          session.ownerSub,
+          'username_claim',
+          `Mengklaim nama pengguna permanen @${claimed.username}`,
+          `Claimed permanent username @${claimed.username}`,
+          request
+        );
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      // Explicit Opt-In VZ Mail (@imy.li) Activation delegated to `vzaccounts`
+      if (path === '/api/dashboard/vzmail/activate' && request.method === 'POST') {
+        const body = (await request.json()) as { acceptTerms?: boolean };
+        const currentProfile = await env.DASHBOARD_DB.prepare(
+          `SELECT vz_mail_activated FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(session.ownerSub)
+          .first<{ vz_mail_activated: number }>();
+
+        const decision = evaluateVzMailActivationRequest({
+          alreadyActivated: Boolean(currentProfile?.vz_mail_activated),
+          acceptTerms: body.acceptTerms === true,
+        });
+        if (!decision.allowed) {
+          return json({ ok: false, error: decision.reason || 'VZMAIL_CONSENT_REQUIRED' }, 400);
+        }
+
+        const rpc = await callAccountsInternalRpcDetailed<{
+          ok: boolean;
+          vzMail?: string;
+          vzMailActivated?: boolean;
+          vzMailActivatedAt?: string;
+        }>(env, '/internal/v1/mail/activate', {
+          userId: session.ownerSub,
+          acceptTerms: true,
+        });
+
+        if (!rpc.available) {
+          return json({ ok: false, error: 'ACCOUNTS_SYNC_UNAVAILABLE' }, 503);
+        }
+        if (!rpc.ok || !rpc.data?.ok) {
+          return json(
+            { ok: false, error: rpc.data?.error || 'DEFAULT' },
+            rpc.status >= 400 ? rpc.status : 400
+          );
+        }
+
+        const activatedAt = rpc.data.vzMailActivatedAt || new Date().toISOString();
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles
+           SET vz_mail_activated = 1,
+               vz_mail_activated_at = COALESCE(vz_mail_activated_at, ?),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE owner_sub = ?`
+        )
+          .bind(activatedAt, session.ownerSub)
+          .run();
+
+        await logActivity(
+          env,
+          session.ownerSub,
+          'vzmail_activate',
+          `Mengaktifkan kotak masuk VZ Mail (${rpc.data.vzMail || session.vzMail})`,
+          `Activated VZ Mail inbox (${rpc.data.vzMail || session.vzMail})`,
+          request
+        );
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
       if (path === '/api/dashboard/avatar' && request.method === 'POST') {
         const contentLength = Number(request.headers.get('Content-Length') || '0');
         if (contentLength > AVATAR_MAX_BYTES) {
@@ -930,10 +1159,15 @@ export default {
 
       if (path === '/api/dashboard/services/overview' && request.method === 'GET') {
         const profile = await env.DASHBOARD_DB.prepare(
-          `SELECT legacy_auth0_sub, vz_mail, primary_email FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+          `SELECT legacy_auth0_sub, vz_mail, vz_mail_activated, primary_email FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
         )
           .bind(session.ownerSub)
-          .first<{ legacy_auth0_sub: string | null; vz_mail: string | null; primary_email: string | null }>();
+          .first<{
+            legacy_auth0_sub: string | null;
+            vz_mail: string | null;
+            vz_mail_activated: number | null;
+            primary_email: string | null;
+          }>();
         const pub = await env.DASHBOARD_DB.prepare(
           `SELECT public_slug FROM public_profile_settings WHERE owner_sub = ? LIMIT 1`
         )
@@ -949,6 +1183,7 @@ export default {
           legacyAuth0Sub: profile?.legacy_auth0_sub ?? null,
           primaryEmail: profile?.primary_email || session.primaryEmail,
           vzMail: profile?.vz_mail || session.vzMail,
+          vzMailActivated: Boolean(profile?.vz_mail_activated),
           publicSlug: pub?.public_slug || session.username,
           billingCity: bill?.city || '',
           billingCurrency: bill?.preferred_currency === 'USD' ? 'USD' : 'IDR',

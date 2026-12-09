@@ -104,9 +104,13 @@ binding = "IMAGES"
 binding = "VZACCOUNTS"
 service = "vzaccounts"
 
-[[services]]
-binding = "VZMAIL"
-service = "vzmail"
+# Opsional — uncomment setelah repo `nabhan-rp/vzmail` selesai dimigrasi dan
+# dideploy sebagai Worker `vzmail`. Sebelum di-uncomment, `vzdashboard` tetap
+# berjalan normal (menampilkan status reservasi/aktivasi `@imy.li` dari
+# `vzaccounts` tanpa gagal deploy).
+# [[services]]
+# binding = "VZMAIL"
+# service = "vzmail"
 
 # ==============================================================================
 # 5. Ecosystem Cross-Worker Service Bindings (uncomment as each Worker exposes
