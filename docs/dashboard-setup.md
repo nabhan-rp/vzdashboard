@@ -61,8 +61,8 @@ Catatan penting:
   - `VZACCOUNTS` → Worker `vzaccounts` (`accounts.vz.gay`) — dipakai untuk hidrasi status keamanan/metode login (`POST /internal/v1/security/overview`), sinkronisasi klaim username 1× & tombstone (`POST /internal/v1/username/claim`), serta aktivasi opt-in kotak masuk VZ Mail (`POST /internal/v1/mail/activate`).
 - **Opsional — uncomment setelah repo masing-masing dimigrasi & dideploy:**
   - `VZMAIL` → Worker `vzmail` (`mail.vz.gay`, `links.vz.gay`, `imy.li`). Sengaja di-comment di `wrangler.toml` (sama seperti di `vzaccounts`) agar deploy tidak gagal sebelum `vzmail` selesai dimigrasi.
-  - Service Binding untuk layanan VZ lainnya di Cloudflare Workers (`vzdesk`, `vzfiles`, `vzconvert`, `vzrtc`, `vzbuilder`, `vz-codeplace`, `vzads`, `vz-ai`, `vzlibrary`, `vzjournal`, `vzculture`, `vzgreen`, `vzfithealth`, `vztour`, `vzgames`, `vz-app-play-hub`, `vzmenfess`, `vzforum`, `vzsupport`, `nurdb`, serta `vzprofile`, `vzpay`, & `vzplatform`).
-  - `wonderplace` berjalan di hosting eksternal non-Cloudflare sehingga tidak memakai Service Binding.
+  - Service Binding untuk layanan VZ lainnya di Cloudflare Workers (`vzdesk`, `vzfiles`, `vzconvert`, `vzrtc`, `vzbuilder`, `vz-codeplace`, `vzads`, `vzlibrary`, `vzjournal`, `vzculture`, `vzgreen`, `vzfithealth`, `vztour`, `vzgames`, `vz-app-play-hub`, `vzmenfess`, `vzforum`, `vzsupport`, `nurdb`, serta `vzprofile`, `vzpay`, & `vzplatform`).
+  - `ai.vz.gay` (`vzai-landingpage`) berjalan di **Cloudflare Pages** (landing page publik statis) dan `wonderplace` berjalan di hosting eksternal non-Cloudflare, sehingga keduanya tidak memakai Workers Service Binding.
 - **Fallback Read-Only D1 Opsional (`SVC_*_DB`):**
   - `cloudflare/ecosystemAggregator.ts` hanya menjalankan satu statement `SELECT` berparameter `WHERE` yang sudah divalidasi oleh `assertReadOnlyUserSelectSql` (terikat strictly ke user yang sedang login — nol mutasi).
 

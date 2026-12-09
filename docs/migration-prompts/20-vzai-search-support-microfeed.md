@@ -4,26 +4,23 @@ File ini memuat **4 blok prompt terpisah** (1 blok = 1 repo) agar mudah disalin 
 
 ---
 
-## A. `vzai-landingpage` (`ai.vz.gay`, `chat.ai.vz.gay`) — Worker `vz-ai`
+## A. `vzai-landingpage` (`ai.vz.gay`) — Cloudflare Pages (Landing Page Publik, Bukan CF Workers)
+
+> **Catatan Arsitektur (Terverifikasi dari `github.com/nabhan-rp/vzai-landingpage`):**
+> - Repo ini dideploy ke **Cloudflare Pages** (`wrangler.toml` memakai `pages_build_output_dir = "dist"` dengan `functions/_middleware.js` dan `public/_redirects`), **bukan** Cloudflare Workers.
+> - Aplikasi berupa *landing page* publik statis (React 19 + Vite: pratinjau chat statis, roadmap, formulir waitlist di `localStorage`, serta `Footer` yang sudah menautkan `https://myaccount.vz.gay` & `https://vz.gay`) **tanpa database D1/KV dan tanpa login akun**.
+> - Karena bukan Cloudflare Worker dan bersifat **Akses Publik**, `vzdashboard` **tidak** memakai Service Binding `VZAI` maupun endpoint `/internal/v1/user-summary` untuk repo ini.
+> - Integrasi OIDC PKCE (`accounts.vz.gay`) nantinya cukup dipasang pada repo aplikasi chat interaktif `chat.ai.vz.gay` ketika aplikasi chat tersebut dibangun/dideploy terpisah.
 
 ```text
-Migrasi proyek vzai-landingpage (Worker: vz-ai, domain: ai.vz.gay & chat.ai.vz.gay, React 19 + Vite) ke Akun VZ (accounts.vz.gay) dan tambahkan endpoint ringkasan read-only ke myaccount.vz.gay.
+Rapikan proyek vzai-landingpage (Cloudflare Pages: pages_build_output_dir = "dist", functions/_middleware.js, domain: ai.vz.gay, React 19 + Vite) agar 100% sinkron dengan ekosistem Akun VZ tanpa mengubah arsitektur Cloudflare Pages-nya.
 
 TUGAS WAJIB:
-1. Ganti tombol login / sesi lama dengan OIDC PKCE (S256) menuju https://accounts.vz.gay.
-2. Tambah endpoint read-only GET /internal/v1/user-summary (terlindungi header X-VZ-Internal-Secret yang dibandingkan constant-time dengan env.INTERNAL_RPC_SECRET):
-   - Baca header X-VZ-User-Sub, X-VZ-Legacy-Sub, X-VZ-User-Email, X-VZ-Mail.
-   - Jika ada D1/KV preferensi atau percakapan milik user, lakukan query STRICTLY READ-ONLY (SELECT WHERE milik user; nol mutasi). Jika stateless, kembalikan status siap pakai.
-   - Kembalikan JSON:
-     {
-       "serviceId": "vzai",
-       "status": "active",
-       "headline": "Akses asisten & model VZ AI aktif",
-       "itemCount": <angka atau 0>,
-       "lastActivityAt": "<ISO timestamp atau null>",
-       "highlights": [{ "label": "Layanan", "value": "ai.vz.gay · chat.ai.vz.gay" }]
-     }
-3. Tautkan tombol "Akun VZ" di header ke https://myaccount.vz.gay tanpa menampilkan istilah teknis Cloudflare/OIDC/Auth0 di UI publik.
+1. Hapus sisa variabel placeholder Auth0 lama (VITE_AUTH0_DOMAIN, VITE_AUTH0_CLIENT_ID, VITE_AUTH0_REDIRECT_URI) di file .env.example dan ganti dengan referensi ekosistem VZ:
+   - VITE_VZ_ACCOUNTS_URL="https://accounts.vz.gay"
+   - VITE_ACCOUNT_PORTAL_URL="https://myaccount.vz.gay"
+2. Pertahankan konfigurasi Cloudflare Pages apa adanya (pages_build_output_dir = "dist", public/_redirects, public/_headers, serta functions/_middleware.js dengan guard header X-Proxy-Origin: vz-wildcard-proxy). JANGAN mengubahnya menjadi Cloudflare Worker dan JANGAN membuat endpoint /internal/v1/user-summary karena ini halaman publik statis tanpa database user.
+3. Pastikan seluruh tautan akun di Footer / TopBar / StatusModal mengarah ke https://myaccount.vz.gay dan https://vz.gay tanpa menampilkan istilah teknis server/Auth0/Cloudflare di UI publik.
 ```
 
 ---

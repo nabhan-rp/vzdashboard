@@ -119,7 +119,6 @@ Di `/wrangler.toml`, binding **`VZACCOUNTS` (`vzaccounts`)** sudah aktif secara 
 | `VZMENFESS` | `vzmenfess` | `menfess` (`menfess.vz.gay`) |
 | `VZFORUM` | `vzforum` | `forum` (`forum.vz.gay`) |
 | `VZADS` | `vzads` | `ads` (`ads.vz.gay`) |
-| `VZAI` | `vz-ai` | `ai` (`ai.vz.gay`, `chat.ai.vz.gay`) |
 | `VZCODEPLACE` | `vz-codeplace` | `codeplace` (`codeplace.vz.gay`) |
 | `VZSUPPORT` | `vzsupport` | `support` (`support.vz.gay`) |
 | `VZNURDB` | `nurdb` | `nurdb` (`nurdb.vz.gay`) |
@@ -127,7 +126,7 @@ Di `/wrangler.toml`, binding **`VZACCOUNTS` (`vzaccounts`)** sudah aktif secara 
 | `VZPAY` | `vzpay` | `pay` (`pay.vz.gay`), `unify` (`unify.vz.gay`) |
 | `VZPLATFORM` | `vzplatform` | `platform` (`platform.vz.gay`), `dev` (`dev.vz.gay`) |
 
-*(Catatan: `blog.vz.gay` / `microfeed` dan `search.vz.gay` / `search-engine` berstatus **Akses Publik** tanpa data akun per-pengguna; `wonderplace.vz.gay` berjalan di hosting eksternal non-Cloudflare; 6 aplikasi showcase berstatus **Showcase & Mitra**.)*
+*(Catatan: `ai.vz.gay` / `vzai-landingpage` berjalan di **Cloudflare Pages** sebagai landing page publik statis tanpa Workers Service Binding; `blog.vz.gay` / `microfeed` dan `search.vz.gay` / `search-engine` berstatus **Akses Publik** tanpa data akun per-pengguna; `wonderplace.vz.gay` berjalan di hosting eksternal non-Cloudflare; 6 aplikasi showcase berstatus **Showcase & Mitra**.)*
 
 ---
 

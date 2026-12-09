@@ -505,7 +505,6 @@ export type ServiceWorkerGroup =
   | 'vzblog'
   | 'vzads'
   | 'vzcodeplace'
-  | 'vzai'
   | 'vzsupport'
   | 'vzprofile'
   | 'vzpay'
@@ -1059,12 +1058,12 @@ export const VZ_ECOSYSTEM_SERVICES: readonly VzEcosystemService[] = [
     categoryKey: 'developer_cloud',
     category: CAT.developer_cloud,
     summary: {
-      id: 'Asisten cerdas dan ruang percakapan AI terintegrasi untuk membantu pekerjaan harian',
-      en: 'Smart assistant and AI chat workspace designed for everyday tasks',
+      id: 'Halaman informasi, pratinjau asisten cerdas, peta jalan, dan daftar tunggu layanan VZ AI',
+      en: 'Overview page, smart assistant preview, roadmap, and waitlist for VZ AI services',
     },
     status: 'live',
-    accountScope: 'account',
-    workerGroup: 'vzai',
+    accountScope: 'public',
+    workerGroup: 'none',
     iconKey: 'ai',
   },
   {

@@ -61,7 +61,6 @@ export interface EcosystemAggregatorEnv {
   VZBLOG?: CfFetcher;
   VZADS?: CfFetcher;
   VZPAY?: CfFetcher;
-  VZAI?: CfFetcher;
   VZCODEPLACE?: CfFetcher;
   VZPLATFORM?: CfFetcher;
   VZPROFILE?: CfFetcher;
@@ -114,7 +113,6 @@ const WORKER_GROUP_BINDING_MAP: Partial<Record<ServiceWorkerGroup, keyof Ecosyst
   vzblog: 'VZBLOG',
   vzads: 'VZADS',
   vzpay: 'VZPAY',
-  vzai: 'VZAI',
   vzcodeplace: 'VZCODEPLACE',
   vzplatform: 'VZPLATFORM',
   vzprofile: 'VZPROFILE',

@@ -123,6 +123,8 @@ service = "vzaccounts"
 #      - VZFITHEALTH -> fit.vz.gay, health.vz.gay
 #      - VZAPP       -> app.vz.gay, play.vz.gay
 #    Note: `wonderplace` is external non-Cloudflare hosting and has no binding.
+#    Note: `ai.vz.gay` (`vzai-landingpage`) runs on Cloudflare Pages (static
+#          landing page + waitlist, not a Worker) and has no Service Binding.
 #    Note: `blog.vz.gay` (microfeed) & `search.vz.gay` are public-access services.
 # ==============================================================================
 # [[services]]
@@ -188,10 +190,6 @@ service = "vzaccounts"
 # [[services]]
 # binding = "VZADS"
 # service = "vzads"
-#
-# [[services]]
-# binding = "VZAI"
-# service = "vz-ai"
 #
 # [[services]]
 # binding = "VZCODEPLACE"
