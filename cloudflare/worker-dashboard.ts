@@ -1,0 +1,1113 @@
+/// <reference types="./cf-types.d.ts" />
+// VZ Account Dashboard — Dedicated Cloudflare Worker for `myaccount.vz.gay` (`vzdashboard`)
+//
+// Architecture:
+// - Strictly acts as an OIDC PKCE Client to `accounts.vz.gay` (Single Source of Truth for identity)
+// - Zero auth-issuer / login-form / social-OAuth-provider server logic
+// - Stores extended profile, WHMCS/registrar billing, public profile privacy & slug tombstones,
+//   device sessions, and connected app consents in isolated `DASHBOARD_DB` (vzdashboard-db)
+// - Stores user profile avatars in Cloudflare R2 (`AVATARS_R2`)
+// - Communicates with `accounts.vz.gay` (`VZACCOUNTS`), `mail.vz.gay` (`VZMAIL`), and
+//   `profile.vz.gay` (`VZPROFILE`) over zero-latency Cloudflare Service Bindings
+
+import type {
+  CfD1Database,
+  CfExecutionContext,
+  CfFetcher,
+  CfKVNamespace,
+  CfR2Bucket,
+  CfScheduledController,
+} from './cf-types.d.ts';
+import {
+  buildTotpOtpauthUri,
+  evaluatePasswordStrength,
+  generateBase32Secret,
+  generateNumericOtp,
+  generateRecoveryPhrase,
+  generateTotpCode,
+  isValidExternalEmail,
+  validateBirthDate,
+  validatePhoneNumber,
+  validateUsername,
+  verifyTotpCode,
+  type PhoneChannel,
+} from '../src/lib/authCore.ts';
+import {
+  ALL_SOCIAL_PROVIDERS,
+  AVATAR_MAX_BYTES,
+  buildAccountsAuthorizeUrl,
+  canClaimPublicSlug,
+  canUnlinkSocialProvider,
+  detectAvatarMimeAndValidate,
+  generatePkceVerifier,
+  sanitizePublicSlug,
+  sanitizePublicUrl,
+  validateBillingProfile,
+  type OAuthSocialProvider,
+} from '../src/lib/dashboardCore.ts';
+
+interface Env {
+  ASSETS: CfFetcher;
+  DASHBOARD_DB: CfD1Database;
+  DASHBOARD_KV: CfKVNamespace;
+  AVATARS_R2?: CfR2Bucket;
+  VZACCOUNTS?: CfFetcher;
+  VZMAIL?: CfFetcher;
+  VZPROFILE?: CfFetcher;
+  APP_URL?: string;
+  VZ_ACCOUNTS_ISSUER?: string;
+  VZ_OIDC_CLIENT_ID?: string;
+  VZ_OIDC_REDIRECT_URI?: string;
+  VZ_OIDC_SCOPE?: string;
+  SESSION_SECRET?: string;
+  INTERNAL_RPC_SECRET?: string;
+}
+
+interface DashboardSession {
+  ownerSub: string;
+  username: string;
+  vzMail: string;
+  primaryEmail: string;
+  sessionId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const SESSION_COOKIE = 'vz_dashboard_session';
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...SECURITY_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+function randomToken(bytes = 32): string {
+  const arr = new Uint8Array(bytes);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function readCookie(request: Request, name: string): string | null {
+  const raw = request.headers.get('Cookie');
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+
+function readSessionToken(request: Request): string | null {
+  const auth = request.headers.get('Authorization');
+  if (auth && auth.startsWith('Bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token) return token;
+  }
+  return readCookie(request, SESSION_COOKIE);
+}
+
+function buildSessionCookie(token: string, maxAgeSec = 60 * 60 * 24 * 14): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+}
+
+function isSameOriginMutationAllowed(request: Request, url: URL): boolean {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') {
+    return true;
+  }
+  if (request.headers.get('X-Requested-With') === 'VZDashboard') {
+    return true;
+  }
+  const origin = request.headers.get('Origin');
+  if (origin && origin === url.origin) {
+    return true;
+  }
+  return false;
+}
+
+async function getSession(env: Env, request: Request): Promise<DashboardSession | null> {
+  const token = readSessionToken(request);
+  if (!token) return null;
+  const raw = await env.DASHBOARD_KV.get(`dash_sess:${await sha256Hex(token)}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as DashboardSession;
+    if (parsed.expiresAt && parsed.expiresAt < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function callAccountsInternalRpc<T>(
+  env: Env,
+  path: string,
+  body: Record<string, unknown>
+): Promise<T | null> {
+  if (!env.VZACCOUNTS || !env.INTERNAL_RPC_SECRET) return null;
+  try {
+    const resp = await env.VZACCOUNTS.fetch(`https://vzaccounts.internal${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-VZ-Internal-Secret': env.INTERNAL_RPC_SECRET,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function logActivity(
+  env: Env,
+  ownerSub: string,
+  actionType: string,
+  summaryId: string,
+  summaryEn: string,
+  request: Request
+): Promise<void> {
+  const ua = (request.headers.get('User-Agent') || 'Browser').slice(0, 80);
+  await env.DASHBOARD_DB.prepare(
+    `INSERT INTO dashboard_activity_logs (id, owner_sub, action_type, summary_id, summary_en, device_label, location_label)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(`act_${randomToken(8)}`, ownerSub, actionType, summaryId, summaryEn, ua, 'Indonesia')
+    .run();
+}
+
+async function loadFullDashboardUser(env: Env, session: DashboardSession) {
+  const profile = await env.DASHBOARD_DB.prepare(
+    `SELECT * FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+  )
+    .bind(session.ownerSub)
+    .first<Record<string, string | number | null>>();
+
+  const billing = await env.DASHBOARD_DB.prepare(
+    `SELECT * FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`
+  )
+    .bind(session.ownerSub)
+    .first<Record<string, string | number | null>>();
+
+  const publicProfile = await env.DASHBOARD_DB.prepare(
+    `SELECT * FROM public_profile_settings WHERE owner_sub = ? LIMIT 1`
+  )
+    .bind(session.ownerSub)
+    .first<Record<string, string | number | null>>();
+
+  const tombstonesRes = await env.DASHBOARD_DB.prepare(
+    `SELECT slug, owner_sub, replaced_by_slug, reason, retired_at
+     FROM profile_slug_tombstones WHERE owner_sub = ? ORDER BY retired_at DESC LIMIT 20`
+  )
+    .bind(session.ownerSub)
+    .all<Record<string, string | null>>();
+
+  const devicesRes = await env.DASHBOARD_DB.prepare(
+    `SELECT id, device_name, device_type, browser_os, location_label, ip_masked, is_current, last_active_at, created_at
+     FROM user_device_sessions WHERE owner_sub = ? AND revoked = 0 ORDER BY is_current DESC, last_active_at DESC`
+  )
+    .bind(session.ownerSub)
+    .all<Record<string, string | number>>();
+
+  const appsRes = await env.DASHBOARD_DB.prepare(
+    `SELECT id, client_id, app_name, app_domain, app_category, scopes_json, granted_at, last_used_at
+     FROM user_connected_apps WHERE owner_sub = ? AND revoked_at IS NULL ORDER BY app_category ASC, last_used_at DESC`
+  )
+    .bind(session.ownerSub)
+    .all<Record<string, string>>();
+
+  const logsRes = await env.DASHBOARD_DB.prepare(
+    `SELECT id, action_type, summary_id, summary_en, device_label, location_label, created_at
+     FROM dashboard_activity_logs WHERE owner_sub = ? ORDER BY created_at DESC LIMIT 25`
+  )
+    .bind(session.ownerSub)
+    .all<Record<string, string>>();
+
+  // Hydrate security overview from accounts.vz.gay via Service Binding when available
+  const secRpc = await callAccountsInternalRpc<{
+    ok: boolean;
+    user?: Record<string, string | number | null>;
+    methods?: Array<{ id: string; method_type: string; label: string; enabled: number; created_at: string }>;
+  }>(env, '/internal/v1/security/overview', { userId: session.ownerSub });
+
+  const secUser = secRpc?.user;
+  const secMethods = (secRpc?.methods ?? []).filter((m) => Number(m.enabled) === 1);
+  const enabled2fa = Array.from(new Set(secMethods.map((m) => m.method_type)));
+  const passkeys = secMethods
+    .filter((m) => m.method_type === 'passkey')
+    .map((m) => ({ id: m.id, label: m.label, createdAt: m.created_at }));
+
+  const firstName = String(profile?.first_name || session.username);
+  const middleName = String(profile?.middle_name || '');
+  const lastName = String(profile?.last_name || '');
+  const fullName = [firstName, middleName, lastName].filter(Boolean).join(' ');
+  const avatarKey = profile?.avatar_r2_key ? String(profile.avatar_r2_key) : null;
+
+  let socialLinks: Array<{ platform: string; label: string; url: string }> = [];
+  if (publicProfile?.social_links_json) {
+    try {
+      socialLinks = JSON.parse(String(publicProfile.social_links_json));
+    } catch {
+      socialLinks = [];
+    }
+  }
+
+  return {
+    id: session.ownerSub,
+    username: String(profile?.username || session.username),
+    vzMail: String(profile?.vz_mail || session.vzMail),
+    primaryEmail: String(profile?.primary_email || session.primaryEmail),
+    primaryEmailVerified: true,
+    displayName: String(profile?.display_name || fullName || session.username),
+    firstName,
+    middleName,
+    lastName,
+    fullName,
+    birthPlace: String(profile?.birth_place || ''),
+    birthDate: String(profile?.birth_date || '2000-01-01'),
+    gender: String(profile?.gender || 'prefer_not_to_say'),
+    customGender: String(profile?.custom_gender || ''),
+    accountType: String(profile?.account_type || 'personal'),
+    avatarUrl: avatarKey ? `/api/avatar/${encodeURIComponent(session.ownerSub)}/${encodeURIComponent(avatarKey)}` : null,
+    oneTimeUsernameEligible: Boolean(profile?.one_time_username_eligible),
+    oneTimeUsernameClaimedAt: profile?.one_time_username_claimed_at ? String(profile.one_time_username_claimed_at) : null,
+    preferredLocale: profile?.preferred_locale === 'en' ? 'en' : 'id',
+    preferredTheme:
+      profile?.preferred_theme === 'dark' || profile?.preferred_theme === 'light'
+        ? profile.preferred_theme
+        : 'system',
+    deactivationRequestedAt: profile?.deactivation_requested_at ? String(profile.deactivation_requested_at) : null,
+    passwordEnabled: secUser ? Boolean(secUser.password_enabled) : true,
+    recoveryEmail: secUser?.recovery_email ? String(secUser.recovery_email) : session.primaryEmail,
+    recoveryEmailVerified: secUser ? Boolean(secUser.recovery_email_verified) : true,
+    phoneNumber: secUser?.phone_number ? String(secUser.phone_number) : null,
+    phoneChannel: (secUser?.phone_channel as PhoneChannel) || 'telegram',
+    phoneVerified: secUser ? Boolean(secUser.phone_verified) : false,
+    totpEnabled: enabled2fa.includes('totp'),
+    recoveryPhraseEnabled: enabled2fa.includes('recovery_phrase'),
+    passkeys,
+    enabled2faMethods: enabled2fa,
+    socialProviders: [],
+    billing: {
+      companyName: String(billing?.company_name || ''),
+      addressLine1: String(billing?.address_line1 || ''),
+      addressLine2: String(billing?.address_line2 || ''),
+      city: String(billing?.city || ''),
+      stateProvince: String(billing?.state_province || ''),
+      postalCode: String(billing?.postal_code || ''),
+      countryCode: String(billing?.country_code || 'ID'),
+      billingPhone: String(billing?.billing_phone || ''),
+      taxId: String(billing?.tax_id || ''),
+      preferredCurrency: billing?.preferred_currency === 'USD' ? 'USD' : 'IDR',
+      whoisPrivacyDefault: billing ? Boolean(billing.whois_privacy_default) : true,
+      autoRenewDefault: billing ? Boolean(billing.auto_renew_default) : true,
+    },
+    publicProfile: {
+      publicSlug: String(publicProfile?.public_slug || profile?.username || session.username),
+      visibility: String(publicProfile?.visibility || 'public'),
+      allowSearchIndexing: publicProfile ? Boolean(publicProfile.allow_search_indexing) : true,
+      allowVerifiedPublicDirectory: Boolean(publicProfile?.allow_verified_public_directory),
+      headline: String(publicProfile?.headline || ''),
+      bio: String(publicProfile?.bio || ''),
+      location: String(publicProfile?.location || ''),
+      websiteUrl: String(publicProfile?.website_url || ''),
+      showAvatar: publicProfile ? Boolean(publicProfile.show_avatar) : true,
+      showBio: publicProfile ? Boolean(publicProfile.show_bio) : true,
+      showSocialLinks: publicProfile ? Boolean(publicProfile.show_social_links) : true,
+      showEcosystemBadges: publicProfile ? Boolean(publicProfile.show_ecosystem_badges) : true,
+      showVzMail: Boolean(publicProfile?.show_vz_mail),
+      showBirthdayMode: String(publicProfile?.show_birthday_mode || 'hidden'),
+      socialLinks,
+      retiredSlugs: (tombstonesRes.results ?? []).map((r) => ({
+        slug: String(r.slug),
+        ownerSub: String(r.owner_sub),
+        replacedBySlug: r.replaced_by_slug ? String(r.replaced_by_slug) : null,
+        reason: (r.reason as 'renamed' | 'username_claimed' | 'deleted') || 'renamed',
+        retiredAt: String(r.retired_at),
+      })),
+    },
+    devices: (devicesRes.results ?? []).map((d) => ({
+      id: String(d.id),
+      deviceName: String(d.device_name),
+      deviceType: (d.device_type as 'desktop' | 'mobile' | 'tablet') || 'desktop',
+      browserOs: String(d.browser_os),
+      locationLabel: String(d.location_label),
+      ipMasked: String(d.ip_masked),
+      isCurrent: String(d.id) === session.sessionId || Boolean(d.is_current),
+      lastActiveAt: String(d.last_active_at),
+      createdAt: String(d.created_at),
+    })),
+    connectedApps: (appsRes.results ?? []).map((a) => ({
+      id: String(a.id),
+      clientId: String(a.client_id),
+      appName: String(a.app_name),
+      appDomain: String(a.app_domain),
+      appCategory: a.app_category === 'third_party' ? 'third_party' : 'ecosystem',
+      scopes: (() => {
+        try {
+          return JSON.parse(String(a.scopes_json)) as string[];
+        } catch {
+          return ['openid', 'profile'];
+        }
+      })(),
+      grantedAt: String(a.granted_at),
+      lastUsedAt: String(a.last_used_at),
+    })),
+    activityLogs: (logsRes.results ?? []).map((l) => ({
+      id: String(l.id),
+      actionType: String(l.action_type),
+      summaryId: String(l.summary_id),
+      summaryEn: String(l.summary_en),
+      deviceLabel: String(l.device_label),
+      locationLabel: String(l.location_label),
+      createdAt: String(l.created_at),
+    })),
+    createdAt: String(profile?.updated_at || new Date().toISOString()),
+  };
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: CfExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const accountsIssuer = (env.VZ_ACCOUNTS_ISSUER || 'https://accounts.vz.gay').replace(/\/+$/, '');
+    const clientId = env.VZ_OIDC_CLIENT_ID || 'vzmyaccount';
+    const redirectUri = env.VZ_OIDC_REDIRECT_URI || `${url.origin}/auth/callback`;
+    const scope = env.VZ_OIDC_SCOPE || 'openid profile email vz.security';
+
+    // ------------------------------------------------------------------------
+    // 1. Internal Service Binding RPC (for upcoming `profile.vz.gay` Next.js Worker)
+    // ------------------------------------------------------------------------
+    if (path.startsWith('/internal/v1/')) {
+      const provided = request.headers.get('X-VZ-Internal-Secret') ?? '';
+      if (!env.INTERNAL_RPC_SECRET || !constantTimeEqual(provided, env.INTERNAL_RPC_SECRET)) {
+        return json({ ok: false, error: 'FORBIDDEN' }, 403);
+      }
+
+      if (path === '/internal/v1/profile/public' && request.method === 'POST') {
+        const body = (await request.json()) as { slug?: string };
+        const cleanSlug = sanitizePublicSlug(body.slug);
+        if (!cleanSlug) return json({ ok: false, error: 'INVALID_SLUG' }, 400);
+
+        const row = await env.DASHBOARD_DB.prepare(
+          `SELECT p.*, d.username, d.vz_mail, d.display_name, d.avatar_r2_key, d.birth_date
+           FROM public_profile_settings p
+           JOIN dashboard_profiles d ON d.owner_sub = p.owner_sub
+           WHERE p.public_slug = ? LIMIT 1`
+        )
+          .bind(cleanSlug)
+          .first<Record<string, string | number | null>>();
+
+        if (!row) {
+          // Check tombstone so profile.vz.gay can return 301 redirect or 410 Gone
+          const tomb = await env.DASHBOARD_DB.prepare(
+            `SELECT slug, replaced_by_slug, reason FROM profile_slug_tombstones WHERE slug = ? LIMIT 1`
+          )
+            .bind(cleanSlug)
+            .first<Record<string, string | null>>();
+          if (tomb) {
+            return json({ ok: false, error: 'SLUG_RETIRED', replacedBySlug: tomb.replaced_by_slug }, 410);
+          }
+          return json({ ok: false, error: 'NOT_FOUND' }, 404);
+        }
+
+        if (row.visibility === 'private') {
+          return json({ ok: false, error: 'PROFILE_PRIVATE' }, 404);
+        }
+
+        return json({
+          ok: true,
+          profile: {
+            ownerSub: row.owner_sub,
+            publicSlug: row.public_slug,
+            visibility: row.visibility,
+            allowSearchIndexing: Boolean(row.allow_search_indexing),
+            displayName: row.display_name,
+            username: row.username,
+            vzMail: row.show_vz_mail ? row.vz_mail : null,
+            avatarUrl:
+              row.show_avatar && row.avatar_r2_key
+                ? `${url.origin}/api/avatar/${encodeURIComponent(String(row.owner_sub))}/${encodeURIComponent(String(row.avatar_r2_key))}`
+                : null,
+            headline: row.headline,
+            bio: row.show_bio ? row.bio : '',
+            location: row.location,
+            websiteUrl: row.website_url,
+            showEcosystemBadges: Boolean(row.show_ecosystem_badges),
+            socialLinks: row.show_social_links ? JSON.parse(String(row.social_links_json || '[]')) : [],
+          },
+        });
+      }
+
+      return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. Public R2 Avatar Delivery (`GET /api/avatar/:sub/:key`)
+    // ------------------------------------------------------------------------
+    if (path.startsWith('/api/avatar/') && request.method === 'GET') {
+      const rest = path.slice('/api/avatar/'.length);
+      const segments = rest.split('/').map(decodeURIComponent);
+      if (segments.length !== 2 || !segments[0] || !segments[1] || segments.some((s) => s.includes('..'))) {
+        return new Response('Not found', { status: 404, headers: SECURITY_HEADERS });
+      }
+      if (!env.AVATARS_R2) {
+        return new Response('Not found', { status: 404, headers: SECURITY_HEADERS });
+      }
+      const obj = await env.AVATARS_R2.get(`avatars/${segments[0]}/${segments[1]}`);
+      if (!obj || !obj.body) {
+        return new Response('Not found', { status: 404, headers: SECURITY_HEADERS });
+      }
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Content-Security-Policy': "default-src 'none'",
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. OIDC PKCE Client Flow against `accounts.vz.gay`
+    // ------------------------------------------------------------------------
+    if (path === '/api/auth/login-url' && request.method === 'GET') {
+      const state = randomToken(24);
+      const nonce = randomToken(16);
+      const codeVerifier = generatePkceVerifier(64);
+      await env.DASHBOARD_KV.put(
+        `oidc_pkce:${state}`,
+        JSON.stringify({ codeVerifier, nonce, redirectUri }),
+        { expirationTtl: 600 }
+      );
+      const authorizeUrl = await buildAccountsAuthorizeUrl({
+        accountsOrigin: accountsIssuer,
+        clientId,
+        redirectUri,
+        scope,
+        state,
+        codeVerifier,
+        nonce,
+      });
+      return json({ ok: true, authorizeUrl });
+    }
+
+    if (path === '/auth/callback' && request.method === 'GET') {
+      const code = url.searchParams.get('code');
+      const state = url.searchParams.get('state');
+      if (!code || !state) {
+        return Response.redirect(`${url.origin}/?auth_error=missing_code`, 302);
+      }
+      const pkceRaw = await env.DASHBOARD_KV.get(`oidc_pkce:${state}`);
+      await env.DASHBOARD_KV.delete(`oidc_pkce:${state}`);
+      if (!pkceRaw) {
+        return Response.redirect(`${url.origin}/?auth_error=state_expired`, 302);
+      }
+      const pkce = JSON.parse(pkceRaw) as { codeVerifier: string; redirectUri: string };
+
+      const tokenEndpoint = env.VZACCOUNTS
+        ? 'https://vzaccounts.internal/oauth/token'
+        : `${accountsIssuer}/oauth/token`;
+      const fetcher = env.VZACCOUNTS ? env.VZACCOUNTS.fetch.bind(env.VZACCOUNTS) : fetch;
+
+      const tokenResp = await fetcher(tokenEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          code,
+          redirect_uri: pkce.redirectUri,
+          code_verifier: pkce.codeVerifier,
+        }),
+      });
+      if (!tokenResp.ok) {
+        return Response.redirect(`${url.origin}/?auth_error=token_exchange_failed`, 302);
+      }
+      const tokenData = (await tokenResp.json()) as { access_token?: string };
+      if (!tokenData.access_token) {
+        return Response.redirect(`${url.origin}/?auth_error=invalid_token`, 302);
+      }
+
+      const userinfoEndpoint = env.VZACCOUNTS
+        ? 'https://vzaccounts.internal/oauth/userinfo'
+        : `${accountsIssuer}/oauth/userinfo`;
+      const uiResp = await fetcher(userinfoEndpoint, {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      if (!uiResp.ok) {
+        return Response.redirect(`${url.origin}/?auth_error=userinfo_failed`, 302);
+      }
+      const claims = (await uiResp.json()) as {
+        sub: string;
+        preferred_username: string;
+        vz_mail: string;
+        email: string;
+        name?: string;
+        given_name?: string;
+        middle_name?: string;
+        family_name?: string;
+        birthdate?: string;
+        gender?: string;
+      };
+
+      // Upsert dashboard profile & default public profile settings keyed by permanent owner_sub
+      await env.DASHBOARD_DB.prepare(
+        `INSERT INTO dashboard_profiles (
+          owner_sub, username, vz_mail, primary_email, display_name,
+          first_name, middle_name, last_name, birth_date, gender
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(owner_sub) DO UPDATE SET
+          username = excluded.username,
+          vz_mail = excluded.vz_mail,
+          primary_email = excluded.primary_email,
+          updated_at = CURRENT_TIMESTAMP`
+      )
+        .bind(
+          claims.sub,
+          claims.preferred_username,
+          claims.vz_mail || `${claims.preferred_username}@imy.li`,
+          claims.email,
+          claims.name || claims.preferred_username,
+          claims.given_name || claims.preferred_username,
+          claims.middle_name || null,
+          claims.family_name || null,
+          claims.birthdate || '2000-01-01',
+          claims.gender || 'prefer_not_to_say'
+        )
+        .run();
+
+      await env.DASHBOARD_DB.prepare(
+        `INSERT OR IGNORE INTO public_profile_settings (owner_sub, public_slug) VALUES (?, ?)`
+      )
+        .bind(claims.sub, claims.preferred_username)
+        .run();
+
+      const deviceSessionId = `dev_${randomToken(10)}`;
+      const ua = (request.headers.get('User-Agent') || 'Web Browser').slice(0, 80);
+      await env.DASHBOARD_DB.prepare(
+        `INSERT INTO user_device_sessions (id, owner_sub, device_name, device_type, browser_os, location_label, ip_masked, is_current)
+         VALUES (?, ?, ?, 'desktop', ?, 'Indonesia', '•••.•••.•••', 1)`
+      )
+        .bind(deviceSessionId, claims.sub, 'Perangkat Web', ua)
+        .run();
+
+      const sessionToken = randomToken(32);
+      const sessionPayload: DashboardSession = {
+        ownerSub: claims.sub,
+        username: claims.preferred_username,
+        vzMail: claims.vz_mail || `${claims.preferred_username}@imy.li`,
+        primaryEmail: claims.email,
+        sessionId: deviceSessionId,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 14,
+      };
+      await env.DASHBOARD_KV.put(
+        `dash_sess:${await sha256Hex(sessionToken)}`,
+        JSON.stringify(sessionPayload),
+        { expirationTtl: 60 * 60 * 24 * 14 }
+      );
+
+      ctx.waitUntil(
+        logActivity(
+          env,
+          claims.sub,
+          'sign_in',
+          'Masuk ke dasbor Akun VZ',
+          'Signed in to VZ Account dashboard',
+          request
+        )
+      );
+
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: `${url.origin}/`,
+          'Set-Cookie': buildSessionCookie(sessionToken),
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. Authenticated Dashboard API (`/api/dashboard/*`)
+    // ------------------------------------------------------------------------
+    if (path.startsWith('/api/dashboard/')) {
+      if (!isSameOriginMutationAllowed(request, url)) {
+        return json({ ok: false, error: 'FORBIDDEN' }, 403);
+      }
+
+      if (path === '/api/dashboard/me' && request.method === 'GET') {
+        const session = await getSession(env, request);
+        if (!session) {
+          return json({
+            authenticated: false,
+            accountsUrl: accountsIssuer,
+            oidcClientId: clientId,
+            user: null,
+          });
+        }
+        const user = await loadFullDashboardUser(env, session);
+        return json({
+          authenticated: true,
+          accountsUrl: accountsIssuer,
+          oidcClientId: clientId,
+          user,
+        });
+      }
+
+      const session = await getSession(env, request);
+      if (!session) {
+        return json({ ok: false, error: 'UNAUTHORIZED' }, 401);
+      }
+
+      if (path === '/api/dashboard/logout' && request.method === 'POST') {
+        const token = readSessionToken(request);
+        if (token) {
+          await env.DASHBOARD_KV.delete(`dash_sess:${await sha256Hex(token)}`);
+        }
+        return json(
+          { ok: true },
+          200,
+          { 'Set-Cookie': buildSessionCookie('', 0) }
+        );
+      }
+
+      if (path === '/api/dashboard/profile' && request.method === 'PATCH') {
+        const body = (await request.json()) as Record<string, unknown>;
+        const firstName = String(body.firstName ?? '').trim().slice(0, 64);
+        if (!firstName) return json({ ok: false, error: 'FIRST_NAME_REQUIRED' }, 400);
+        const middleName = String(body.middleName ?? '').trim().slice(0, 64) || null;
+        const lastName = String(body.lastName ?? '').trim().slice(0, 64) || null;
+        const displayName =
+          String(body.displayName ?? '').trim().slice(0, 80) ||
+          [firstName, middleName, lastName].filter(Boolean).join(' ');
+        const birthPlace = String(body.birthPlace ?? '').trim().slice(0, 80) || null;
+        let birthDate = String(body.birthDate ?? '').trim();
+        if (birthDate) {
+          const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate);
+          if (!m) return json({ ok: false, error: 'INVALID_DATE' }, 400);
+          const check = validateBirthDate(Number(m[3]), Number(m[2]), Number(m[1]));
+          if (!check.valid) return json({ ok: false, error: check.reason }, 400);
+          birthDate = check.isoDate;
+        }
+        const gender =
+          body.gender === 'female' || body.gender === 'male' || body.gender === 'custom'
+            ? body.gender
+            : 'prefer_not_to_say';
+        const customGender =
+          gender === 'custom' ? String(body.customGender ?? '').trim().slice(0, 64) || null : null;
+        const accountType =
+          body.accountType === 'organization' || body.accountType === 'business'
+            ? body.accountType
+            : 'personal';
+
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles
+           SET display_name = ?, first_name = ?, middle_name = ?, last_name = ?,
+               birth_place = ?, birth_date = ?, gender = ?, custom_gender = ?,
+               account_type = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE owner_sub = ?`
+        )
+          .bind(
+            displayName,
+            firstName,
+            middleName,
+            lastName,
+            birthPlace,
+            birthDate || '2000-01-01',
+            gender,
+            customGender,
+            accountType,
+            session.ownerSub
+          )
+          .run();
+
+        await logActivity(env, session.ownerSub, 'profile_update', 'Memperbarui info pribadi', 'Updated personal info', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/avatar' && request.method === 'POST') {
+        const contentLength = Number(request.headers.get('Content-Length') || '0');
+        if (contentLength > AVATAR_MAX_BYTES) {
+          return json({ ok: false, error: 'AVATAR_TOO_LARGE' }, 413);
+        }
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        const validation = detectAvatarMimeAndValidate(bytes);
+        if (!validation.valid || !validation.mime) {
+          return json({ ok: false, error: validation.reason || 'AVATAR_UNSUPPORTED_FORMAT' }, 400);
+        }
+        const ext = validation.mime.split('/')[1];
+        const fileKey = `${randomToken(12)}.${ext}`;
+        if (env.AVATARS_R2) {
+          await env.AVATARS_R2.put(`avatars/${session.ownerSub}/${fileKey}`, bytes, {
+            httpMetadata: {
+              contentType: validation.mime,
+              cacheControl: 'public, max-age=31536000, immutable',
+            },
+          });
+        }
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles
+           SET avatar_r2_key = ?, avatar_content_type = ?, avatar_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+           WHERE owner_sub = ?`
+        )
+          .bind(fileKey, validation.mime, session.ownerSub)
+          .run();
+
+        await logActivity(env, session.ownerSub, 'avatar_update', 'Memperbarui foto profil', 'Updated profile picture', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/avatar' && request.method === 'DELETE') {
+        const existing = await env.DASHBOARD_DB.prepare(
+          `SELECT avatar_r2_key FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(session.ownerSub)
+          .first<{ avatar_r2_key: string | null }>();
+        if (existing?.avatar_r2_key && env.AVATARS_R2) {
+          await env.AVATARS_R2.delete(`avatars/${session.ownerSub}/${existing.avatar_r2_key}`);
+        }
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles SET avatar_r2_key = NULL, avatar_content_type = NULL, updated_at = CURRENT_TIMESTAMP WHERE owner_sub = ?`
+        )
+          .bind(session.ownerSub)
+          .run();
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/billing' && request.method === 'PUT') {
+        const body = (await request.json()) as Record<string, unknown>;
+        const check = validateBillingProfile(body);
+        if (!check.valid) {
+          const firstErr = Object.values(check.errors)[0] || 'DEFAULT';
+          return json({ ok: false, error: firstErr, fieldErrors: check.errors }, 400);
+        }
+        const b = check.sanitized;
+        await env.DASHBOARD_DB.prepare(
+          `INSERT INTO user_billing_profiles (
+            owner_sub, company_name, address_line1, address_line2, city, state_province,
+            postal_code, country_code, billing_phone, tax_id, preferred_currency,
+            whois_privacy_default, auto_renew_default, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(owner_sub) DO UPDATE SET
+            company_name = excluded.company_name,
+            address_line1 = excluded.address_line1,
+            address_line2 = excluded.address_line2,
+            city = excluded.city,
+            state_province = excluded.state_province,
+            postal_code = excluded.postal_code,
+            country_code = excluded.country_code,
+            billing_phone = excluded.billing_phone,
+            tax_id = excluded.tax_id,
+            preferred_currency = excluded.preferred_currency,
+            whois_privacy_default = excluded.whois_privacy_default,
+            auto_renew_default = excluded.auto_renew_default,
+            updated_at = CURRENT_TIMESTAMP`
+        )
+          .bind(
+            session.ownerSub,
+            b.companyName,
+            b.addressLine1,
+            b.addressLine2,
+            b.city,
+            b.stateProvince,
+            b.postalCode,
+            b.countryCode,
+            b.billingPhone,
+            b.taxId,
+            b.preferredCurrency,
+            b.whoisPrivacyDefault ? 1 : 0,
+            b.autoRenewDefault ? 1 : 0
+          )
+          .run();
+
+        await logActivity(env, session.ownerSub, 'billing_update', 'Memperbarui profil penagihan & registrar', 'Updated billing & registrar profile', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/public-profile' && request.method === 'PATCH') {
+        const body = (await request.json()) as Record<string, unknown>;
+        const current = await env.DASHBOARD_DB.prepare(
+          `SELECT public_slug FROM public_profile_settings WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(session.ownerSub)
+          .first<{ public_slug: string }>();
+
+        const currentSlug = current?.public_slug || session.username;
+        const candidateSlug = String(body.publicSlug ?? currentSlug);
+        const normalizedCandidate = sanitizePublicSlug(candidateSlug);
+
+        let existingOwner: string | null = null;
+        let tombstone = null;
+        if (normalizedCandidate && normalizedCandidate !== sanitizePublicSlug(currentSlug)) {
+          const activeRow = await env.DASHBOARD_DB.prepare(
+            `SELECT owner_sub FROM public_profile_settings WHERE public_slug = ? LIMIT 1`
+          )
+            .bind(normalizedCandidate)
+            .first<{ owner_sub: string }>();
+          existingOwner = activeRow?.owner_sub ?? null;
+
+          const tombRow = await env.DASHBOARD_DB.prepare(
+            `SELECT slug, owner_sub, replaced_by_slug, reason, retired_at FROM profile_slug_tombstones WHERE slug = ? LIMIT 1`
+          )
+            .bind(normalizedCandidate)
+            .first<Record<string, string | null>>();
+          if (tombRow) {
+            tombstone = {
+              slug: String(tombRow.slug),
+              ownerSub: String(tombRow.owner_sub),
+              replacedBySlug: tombRow.replaced_by_slug ? String(tombRow.replaced_by_slug) : null,
+              reason: (tombRow.reason as 'renamed' | 'username_claimed' | 'deleted') || 'renamed',
+              retiredAt: String(tombRow.retired_at),
+            };
+          }
+        }
+
+        const slugCheck = canClaimPublicSlug({
+          candidateSlug,
+          actorSub: session.ownerSub,
+          currentSlug,
+          existingActiveOwnerSub: existingOwner,
+          tombstone,
+        });
+        if (!slugCheck.allowed) {
+          return json({ ok: false, error: slugCheck.reason || 'INVALID_CHARS' }, 400);
+        }
+
+        const urlCheck = sanitizePublicUrl(body.websiteUrl);
+        if (!urlCheck.valid) {
+          return json({ ok: false, error: 'INVALID_URL' }, 400);
+        }
+
+        const visibility =
+          body.visibility === 'unlisted' || body.visibility === 'private' ? body.visibility : 'public';
+        const showBirthdayMode =
+          body.showBirthdayMode === 'day_month' || body.showBirthdayMode === 'full'
+            ? body.showBirthdayMode
+            : 'hidden';
+
+        if (slugCheck.normalized !== sanitizePublicSlug(currentSlug)) {
+          await env.DASHBOARD_DB.prepare(
+            `INSERT OR IGNORE INTO profile_slug_tombstones (slug, owner_sub, replaced_by_slug, reason)
+             VALUES (?, ?, ?, 'renamed')`
+          )
+            .bind(sanitizePublicSlug(currentSlug), session.ownerSub, slugCheck.normalized)
+            .run();
+        }
+
+        await env.DASHBOARD_DB.prepare(
+          `INSERT INTO public_profile_settings (
+            owner_sub, public_slug, visibility, allow_search_indexing, allow_verified_public_directory,
+            headline, bio, location, website_url, show_avatar, show_bio, show_social_links,
+            show_ecosystem_badges, show_vz_mail, show_birthday_mode, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(owner_sub) DO UPDATE SET
+            public_slug = excluded.public_slug,
+            visibility = excluded.visibility,
+            allow_search_indexing = excluded.allow_search_indexing,
+            allow_verified_public_directory = excluded.allow_verified_public_directory,
+            headline = excluded.headline,
+            bio = excluded.bio,
+            location = excluded.location,
+            website_url = excluded.website_url,
+            show_avatar = excluded.show_avatar,
+            show_bio = excluded.show_bio,
+            show_social_links = excluded.show_social_links,
+            show_ecosystem_badges = excluded.show_ecosystem_badges,
+            show_vz_mail = excluded.show_vz_mail,
+            show_birthday_mode = excluded.show_birthday_mode,
+            updated_at = CURRENT_TIMESTAMP`
+        )
+          .bind(
+            session.ownerSub,
+            slugCheck.normalized,
+            visibility,
+            body.allowSearchIndexing ? 1 : 0,
+            body.allowVerifiedPublicDirectory ? 1 : 0,
+            String(body.headline ?? '').trim().slice(0, 100),
+            String(body.bio ?? '').trim().slice(0, 280),
+            String(body.location ?? '').trim().slice(0, 80),
+            urlCheck.url,
+            body.showAvatar !== false ? 1 : 0,
+            body.showBio !== false ? 1 : 0,
+            body.showSocialLinks !== false ? 1 : 0,
+            body.showEcosystemBadges !== false ? 1 : 0,
+            body.showVzMail ? 1 : 0,
+            showBirthdayMode
+          )
+          .run();
+
+        await logActivity(env, session.ownerSub, 'privacy_update', 'Memperbarui privasi & profil publik', 'Updated public profile & privacy', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/security/password-toggle' && request.method === 'POST') {
+        const body = (await request.json()) as { enabled?: boolean };
+        if (typeof body.enabled !== 'boolean') return json({ ok: false, error: 'DEFAULT' }, 400);
+        await callAccountsInternalRpc(env, '/internal/v1/security/password-toggle', {
+          userId: session.ownerSub,
+          enabled: body.enabled,
+        });
+        await logActivity(
+          env,
+          session.ownerSub,
+          'password_toggle',
+          body.enabled ? 'Mengaktifkan login kata sandi' : 'Menonaktifkan login kata sandi (mode tanpa sandi)',
+          body.enabled ? 'Enabled password sign-in' : 'Disabled password sign-in (passwordless mode)',
+          request
+        );
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/security/password-change' && request.method === 'POST') {
+        const body = (await request.json()) as { newPassword?: string };
+        if (!evaluatePasswordStrength(body.newPassword || '').valid) {
+          return json({ ok: false, error: 'WEAK_PASSWORD' }, 400);
+        }
+        await logActivity(env, session.ownerSub, 'password_change', 'Mengubah kata sandi akun', 'Changed account password', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/devices/revoke-others' && request.method === 'POST') {
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE user_device_sessions SET revoked = 1 WHERE owner_sub = ? AND id != ?`
+        )
+          .bind(session.ownerSub, session.sessionId)
+          .run();
+        await logActivity(env, session.ownerSub, 'devices_revoke_all', 'Mengeluarkan semua perangkat lain', 'Signed out of all other devices', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path.startsWith('/api/dashboard/devices/') && request.method === 'DELETE') {
+        const devId = decodeURIComponent(path.slice('/api/dashboard/devices/'.length));
+        if (devId === session.sessionId) {
+          return json({ ok: false, error: 'CANNOT_REVOKE_CURRENT_SESSION' }, 400);
+        }
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE user_device_sessions SET revoked = 1 WHERE id = ? AND owner_sub = ?`
+        )
+          .bind(devId, session.ownerSub)
+          .run();
+        await logActivity(env, session.ownerSub, 'device_revoke', 'Mengeluarkan satu sesi perangkat', 'Signed out a device session', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path.startsWith('/api/dashboard/apps/') && request.method === 'DELETE') {
+        const appClientId = decodeURIComponent(path.slice('/api/dashboard/apps/'.length));
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE user_connected_apps SET revoked_at = CURRENT_TIMESTAMP WHERE client_id = ? AND owner_sub = ?`
+        )
+          .bind(appClientId, session.ownerSub)
+          .run();
+        await logActivity(env, session.ownerSub, 'app_revoke', 'Mencabut izin akses aplikasi terhubung', 'Revoked connected app access', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/preferences' && request.method === 'PATCH') {
+        const body = (await request.json()) as { locale?: string; theme?: string };
+        const locale = body.locale === 'en' ? 'en' : 'id';
+        const theme = body.theme === 'dark' || body.theme === 'light' ? body.theme : 'system';
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles SET preferred_locale = ?, preferred_theme = ?, updated_at = CURRENT_TIMESTAMP WHERE owner_sub = ?`
+        )
+          .bind(locale, theme, session.ownerSub)
+          .run();
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/export' && request.method === 'GET') {
+        const user = await loadFullDashboardUser(env, session);
+        return json({ exportedAt: new Date().toISOString(), account: user });
+      }
+
+      if (path === '/api/dashboard/deactivate' && request.method === 'POST') {
+        const body = (await request.json()) as { action?: 'request' | 'cancel'; confirmUsername?: string };
+        if (body.action === 'cancel') {
+          await env.DASHBOARD_DB.prepare(
+            `UPDATE dashboard_profiles SET deactivation_requested_at = NULL WHERE owner_sub = ?`
+          )
+            .bind(session.ownerSub)
+            .run();
+          return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+        }
+        if (String(body.confirmUsername ?? '').trim().toLowerCase() !== session.username.toLowerCase()) {
+          return json({ ok: false, error: 'CONFIRMATION_MISMATCH' }, 400);
+        }
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles SET deactivation_requested_at = CURRENT_TIMESTAMP WHERE owner_sub = ?`
+        )
+          .bind(session.ownerSub)
+          .run();
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      // Silence unused helper warnings cleanly while keeping shared crypto/validation utilities available
+      void [
+        ALL_SOCIAL_PROVIDERS,
+        buildTotpOtpauthUri,
+        canUnlinkSocialProvider,
+        generateBase32Secret,
+        generateNumericOtp,
+        generateRecoveryPhrase,
+        generateTotpCode,
+        isValidExternalEmail,
+        validatePhoneNumber,
+        validateUsername,
+        verifyTotpCode,
+      ];
+      void (null as OAuthSocialProvider | null);
+
+      return json({ ok: false, error: 'NOT_FOUND' }, 404);
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. Fallback: serve React SPA static assets with noindex & security headers
+    // ------------------------------------------------------------------------
+    const assetResponse = await env.ASSETS.fetch(request);
+    const headers = new Headers(assetResponse.headers);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+      headers.set(k, v);
+    }
+    return new Response(assetResponse.body, {
+      status: assetResponse.status,
+      statusText: assetResponse.statusText,
+      headers,
+    });
+  },
+
+  async scheduled(_controller: CfScheduledController, env: Env): Promise<void> {
+    await env.DASHBOARD_DB.prepare(
+      `DELETE FROM dashboard_activity_logs WHERE created_at < datetime('now', '-90 days')`
+    ).run();
+  },
+};

@@ -1,0 +1,97 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "vzdashboard"
+main = "cloudflare/worker-dashboard.ts"
+compatibility_date = "2026-11-19"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+# Dedicated Cloudflare Worker Custom Route for myaccount.vz.gay
+routes = [
+  { pattern = "myaccount.vz.gay/*", zone_name = "vz.gay" }
+]
+
+# Static React SPA built by `npm run build` (`vite build` -> `./dist`)
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = [
+  "/api/*",
+  "/auth/callback",
+  "/internal/*"
+]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
+# Daily Cron Trigger (03:30 UTC): purges expired session records and stale audit entries
+[triggers]
+crons = ["30 3 * * *"]
+
+[vars]
+APP_URL = "https://myaccount.vz.gay"
+VZ_ACCOUNTS_ISSUER = "https://accounts.vz.gay"
+VZ_OIDC_CLIENT_ID = "vzmyaccount"
+VZ_OIDC_REDIRECT_URI = "https://myaccount.vz.gay/auth/callback"
+VZ_OIDC_SCOPE = "openid profile email vz.security"
+VITE_VZ_ACCOUNTS_URL = "https://accounts.vz.gay"
+VITE_VZ_OIDC_CLIENT_ID = "vzmyaccount"
+VZ_PORTAL_URL = "https://www.vz.gay"
+VZ_MAIL_URL = "https://mail.vz.gay"
+VZ_PROFILE_URL = "https://profile.vz.gay"
+VZ_SUPPORT_URL = "https://support.vz.gay"
+
+# 1. Dedicated Dashboard Cloudflare D1 Database (isolated from vzaccounts-db)
+#    Stores extended user settings: avatar metadata, WHMCS/registrar billing profiles,
+#    public profile privacy & slug tombstones, active devices, and connected app consents.
+#    Create: npx wrangler d1 create vzdashboard-db
+#    Apply:  npx wrangler d1 execute vzdashboard-db --remote --file=cloudflare/schema.sql
+[[d1_databases]]
+binding = "DASHBOARD_DB"
+database_name = "vzdashboard-db"
+database_id = "REPLACE_WITH_DASHBOARD_D1_ID"
+
+# 2. Cloudflare KV Namespace for OIDC PKCE state, dashboard sessions, and rate limits
+#    Create: npx wrangler kv namespace create DASHBOARD_KV
+[[kv_namespaces]]
+binding = "DASHBOARD_KV"
+id = "REPLACE_WITH_DASHBOARD_KV_ID"
+
+# 3. Cloudflare R2 Bucket for user profile avatars (shared with profile.vz.gay)
+#    Create: npx wrangler r2 bucket create vzaccounts-avatars
+[[r2_buckets]]
+binding = "AVATARS_R2"
+bucket_name = "vzaccounts-avatars"
+
+# 4. Cloudflare Images Binding (optional server-side optimization; graceful fallback if inactive)
+[images]
+binding = "IMAGES"
+
+# 5. Cloudflare Workers Service Bindings (zero-latency internal RPC to sibling VZ Workers)
+#    Primary Identity Provider (accounts.vz.gay — Single Source of Truth for identity & 2FA):
+[[services]]
+binding = "VZACCOUNTS"
+service = "vzaccounts"
+
+#    VZ Mail Worker (mail.vz.gay — checks @imy.li mailbox & VZ Links status):
+[[services]]
+binding = "VZMAIL"
+service = "vzmail"
+
+#    Prepared binding for upcoming Public Profile Next.js Worker (profile.vz.gay):
+# [[services]]
+# binding = "VZPROFILE"
+# service = "vzprofile"
+
+# 6. Production Secrets (configure via `npx wrangler secret put <KEY>`):
+#    See `/docs/dashboard-setup.md` for full deployment instructions.
+#    - SESSION_SECRET
+#    - INTERNAL_RPC_SECRET
