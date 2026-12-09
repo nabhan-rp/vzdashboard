@@ -4,11 +4,10 @@
 // Architecture:
 // - Strictly acts as an OIDC PKCE Client to `accounts.vz.gay` (Single Source of Truth for identity)
 // - Zero auth-issuer / login-form / social-OAuth-provider server logic
-// - Stores extended profile, WHMCS/registrar billing, public profile privacy & slug tombstones,
+// - Stores extended profile, VZ Pay billing, public profile privacy & slug tombstones,
 //   device sessions, and connected app consents in isolated `DASHBOARD_DB` (vzdashboard-db)
 // - Stores user profile avatars in Cloudflare R2 (`AVATARS_R2`)
-// - Communicates with `accounts.vz.gay` (`VZACCOUNTS`), `mail.vz.gay` (`VZMAIL`), and
-//   `profile.vz.gay` (`VZPROFILE`) over zero-latency Cloudflare Service Bindings
+// - Communicates strictly read-only with VZ ecosystem Workers over zero-latency Cloudflare Service Bindings
 
 import type {
   CfD1Database,
@@ -46,14 +45,18 @@ import {
   type OAuthSocialProvider,
 } from '../src/lib/dashboardCore.ts';
 
-interface Env {
+import {
+  aggregateUserEcosystemOverview,
+  buildPlatformCatalogPayload,
+  type EcosystemAggregatorEnv,
+} from './ecosystemAggregator.ts';
+
+interface Env extends EcosystemAggregatorEnv {
   ASSETS: CfFetcher;
   DASHBOARD_DB: CfD1Database;
   DASHBOARD_KV: CfKVNamespace;
   AVATARS_R2?: CfR2Bucket;
   VZACCOUNTS?: CfFetcher;
-  VZMAIL?: CfFetcher;
-  VZPROFILE?: CfFetcher;
   APP_URL?: string;
   VZ_ACCOUNTS_ISSUER?: string;
   VZ_OIDC_CLIENT_ID?: string;
@@ -327,7 +330,7 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
       billingPhone: String(billing?.billing_phone || ''),
       taxId: String(billing?.tax_id || ''),
       preferredCurrency: billing?.preferred_currency === 'USD' ? 'USD' : 'IDR',
-      whoisPrivacyDefault: billing ? Boolean(billing.whois_privacy_default) : true,
+      paperlessReceiptDefault: billing ? Boolean(billing.paperless_receipt_default) : true,
       autoRenewDefault: billing ? Boolean(billing.auto_renew_default) : true,
     },
     publicProfile: {
@@ -398,6 +401,16 @@ export default {
   async fetch(request: Request, env: Env, ctx: CfExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // ------------------------------------------------------------------------
+    // 0. VZ Platform & VZ Devs Plug-and-Play Public Catalog Endpoint
+    // ------------------------------------------------------------------------
+    if (path === '/api/v1/platform/catalog' && request.method === 'GET') {
+      return json(buildPlatformCatalogPayload(), 200, {
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'public, max-age=300',
+      });
+    }
     const accountsIssuer = (env.VZ_ACCOUNTS_ISSUER || 'https://accounts.vz.gay').replace(/\/+$/, '');
     const clientId = env.VZ_OIDC_CLIENT_ID || 'vzmyaccount';
     const redirectUri = env.VZ_OIDC_REDIRECT_URI || `${url.origin}/auth/callback`;
@@ -817,7 +830,7 @@ export default {
           `INSERT INTO user_billing_profiles (
             owner_sub, company_name, address_line1, address_line2, city, state_province,
             postal_code, country_code, billing_phone, tax_id, preferred_currency,
-            whois_privacy_default, auto_renew_default, updated_at
+            paperless_receipt_default, auto_renew_default, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
           ON CONFLICT(owner_sub) DO UPDATE SET
             company_name = excluded.company_name,
@@ -830,7 +843,7 @@ export default {
             billing_phone = excluded.billing_phone,
             tax_id = excluded.tax_id,
             preferred_currency = excluded.preferred_currency,
-            whois_privacy_default = excluded.whois_privacy_default,
+            paperless_receipt_default = excluded.paperless_receipt_default,
             auto_renew_default = excluded.auto_renew_default,
             updated_at = CURRENT_TIMESTAMP`
         )
@@ -846,13 +859,47 @@ export default {
             b.billingPhone,
             b.taxId,
             b.preferredCurrency,
-            b.whoisPrivacyDefault ? 1 : 0,
+            b.paperlessReceiptDefault ? 1 : 0,
             b.autoRenewDefault ? 1 : 0
           )
           .run();
 
-        await logActivity(env, session.ownerSub, 'billing_update', 'Memperbarui profil penagihan & registrar', 'Updated billing & registrar profile', request);
+        await logActivity(env, session.ownerSub, 'billing_update', 'Memperbarui profil penagihan VZ Pay', 'Updated VZ Pay billing profile', request);
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      if (path === '/api/dashboard/services/overview' && request.method === 'GET') {
+        const profile = await env.DASHBOARD_DB.prepare(
+          `SELECT legacy_auth0_sub, vz_mail, primary_email FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(session.ownerSub)
+          .first<{ legacy_auth0_sub: string | null; vz_mail: string | null; primary_email: string | null }>();
+        const pub = await env.DASHBOARD_DB.prepare(
+          `SELECT public_slug FROM public_profile_settings WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(session.ownerSub)
+          .first<{ public_slug: string | null }>();
+        const bill = await env.DASHBOARD_DB.prepare(
+          `SELECT city, preferred_currency FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(session.ownerSub)
+          .first<{ city: string | null; preferred_currency: string | null }>();
+
+        const snapshots = await aggregateUserEcosystemOverview(env, {
+          vzSub: session.ownerSub,
+          legacyAuth0Sub: profile?.legacy_auth0_sub ?? null,
+          primaryEmail: profile?.primary_email || session.primaryEmail,
+          vzMail: profile?.vz_mail || session.vzMail,
+          publicSlug: pub?.public_slug || session.username,
+          billingCity: bill?.city || '',
+          billingCurrency: bill?.preferred_currency === 'USD' ? 'USD' : 'IDR',
+        });
+
+        return json({
+          ok: true,
+          refreshedAt: new Date().toISOString(),
+          snapshots,
+        });
       }
 
       if (path === '/api/dashboard/public-profile' && request.method === 'PATCH') {

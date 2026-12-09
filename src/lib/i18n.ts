@@ -36,6 +36,7 @@ export interface DashboardDictionary {
   searchPlaceholder: string;
   searchEmpty: string;
   navHome: string;
+  navServices: string;
   navPersonal: string;
   navSecurity: string;
   navDevices: string;
@@ -114,8 +115,16 @@ export interface DashboardDictionary {
   billingPhoneLabel: string;
   taxIdLabel: string;
   currencyLabel: string;
-  whoisPrivacyLabel: string;
+  paperlessReceiptLabel: string;
   autoRenewLabel: string;
+  // Services Hub
+  servicesTitle: string;
+  servicesSubtitle: string;
+  servicesSearchPlaceholder: string;
+  servicesOpenBtn: string;
+  servicesDetailsBtn: string;
+  servicesRefreshBtn: string;
+  servicesNoResults: string;
   // Security
   securityTitle: string;
   securitySubtitle: string;
@@ -196,6 +205,7 @@ export const DICTIONARY: Record<Locale, DashboardDictionary> = {
     searchPlaceholder: 'Cari di Akun VZ',
     searchEmpty: 'Tidak ada pengaturan yang cocok.',
     navHome: 'Beranda',
+    navServices: 'Layanan VZ',
     navPersonal: 'Info pribadi',
     navSecurity: 'Keamanan',
     navDevices: 'Perangkat Anda',
@@ -265,9 +275,9 @@ export const DICTIONARY: Record<Locale, DashboardDictionary> = {
     claimUsernameTitle: 'Klaim nama pengguna permanen Anda',
     claimUsernameDesc:
       'Anda dapat memilih nama pengguna pilihan Anda satu kali. Nama pengguna sebelumnya akan dikunci secara permanen agar tidak dapat digunakan orang lain.',
-    billingTitle: 'Profil penagihan & registrar domain',
+    billingTitle: 'Profil penagihan & pembayaran (VZ Pay)',
     billingSubtitle:
-      'Data kontak dan alamat lengkap untuk kebutuhan tagihan, layanan hosting, dan pendaftaran domain di ekosistem VZ.',
+      'Data kontak dan alamat penagihan terpadu yang digunakan untuk VZ Pay (pay.vz.gay), faktur, dan langganan ekosistem VZ.',
     companyLabel: 'Nama perusahaan / organisasi (opsional)',
     address1Label: 'Alamat baris 1',
     address2Label: 'Alamat baris 2 (opsional)',
@@ -278,8 +288,16 @@ export const DICTIONARY: Record<Locale, DashboardDictionary> = {
     billingPhoneLabel: 'Nomor telepon kontak',
     taxIdLabel: 'NPWP / ID Pajak (opsional)',
     currencyLabel: 'Mata uang penagihan',
-    whoisPrivacyLabel: 'Aktifkan perlindungan privasi WHOIS secara bawaan',
-    autoRenewLabel: 'Perpanjangan otomatis untuk layanan dan domain',
+    paperlessReceiptLabel: 'Kirim struk & faktur digital VZ Pay secara otomatis ke email saya',
+    autoRenewLabel: 'Perpanjangan otomatis untuk langganan layanan VZ aktif',
+    servicesTitle: 'Semua layanan ekosistem VZ',
+    servicesSubtitle:
+      'Akses seluruh layanan VZ dan pantau ringkasan aktivitas akun Anda secara terpadu dari satu dasbor.',
+    servicesSearchPlaceholder: 'Cari layanan VZ (contoh: Mail, Desk, Library, Games, Menfess...)',
+    servicesOpenBtn: 'Buka layanan',
+    servicesDetailsBtn: 'Ringkasan akun',
+    servicesRefreshBtn: 'Segarkan ringkasan',
+    servicesNoResults: 'Tidak ada layanan VZ yang cocok dengan pencarian Anda.',
     securityTitle: 'Keamanan',
     securitySubtitle: 'Pengaturan dan rekomendasi untuk membantu menjaga keamanan Akun VZ Anda.',
     signInOptionsTitle: 'Cara Anda masuk ke Akun VZ',
@@ -360,6 +378,7 @@ export const DICTIONARY: Record<Locale, DashboardDictionary> = {
     searchPlaceholder: 'Search VZ Account',
     searchEmpty: 'No matching settings found.',
     navHome: 'Home',
+    navServices: 'VZ Services',
     navPersonal: 'Personal info',
     navSecurity: 'Security',
     navDevices: 'Your devices',
@@ -428,9 +447,9 @@ export const DICTIONARY: Record<Locale, DashboardDictionary> = {
     claimUsernameTitle: 'Claim your permanent username',
     claimUsernameDesc:
       'You can choose your preferred username once. Your previous handle will be permanently retired so nobody else can reuse it.',
-    billingTitle: 'Billing & domain registrar profile',
+    billingTitle: 'Billing & payment profile (VZ Pay)',
     billingSubtitle:
-      'Complete contact and address details used for invoicing, hosting services, and domain registration across VZ.',
+      'Unified contact and billing address details used for VZ Pay (pay.vz.gay), invoices, and VZ ecosystem subscriptions.',
     companyLabel: 'Company / organization (optional)',
     address1Label: 'Address line 1',
     address2Label: 'Address line 2 (optional)',
@@ -441,8 +460,16 @@ export const DICTIONARY: Record<Locale, DashboardDictionary> = {
     billingPhoneLabel: 'Contact phone',
     taxIdLabel: 'Tax ID (optional)',
     currencyLabel: 'Billing currency',
-    whoisPrivacyLabel: 'Enable WHOIS privacy protection by default',
-    autoRenewLabel: 'Auto-renew active services and domains',
+    paperlessReceiptLabel: 'Automatically send VZ Pay digital receipts & invoices to my email',
+    autoRenewLabel: 'Auto-renew active VZ subscriptions',
+    servicesTitle: 'All VZ ecosystem services',
+    servicesSubtitle:
+      'Access every VZ service and review your read-only personal activity summaries from one unified dashboard.',
+    servicesSearchPlaceholder: 'Search VZ services (e.g. Mail, Desk, Library, Games, Menfess...)',
+    servicesOpenBtn: 'Open service',
+    servicesDetailsBtn: 'Account summary',
+    servicesRefreshBtn: 'Refresh summary',
+    servicesNoResults: 'No VZ services match your search.',
     securityTitle: 'Security',
     securitySubtitle: 'Settings and recommendations to help keep your VZ Account secure.',
     signInOptionsTitle: 'How you sign in to VZ',

@@ -47,51 +47,209 @@ VITE_VZ_OIDC_CLIENT_ID = "vzmyaccount"
 VZ_PORTAL_URL = "https://www.vz.gay"
 VZ_MAIL_URL = "https://mail.vz.gay"
 VZ_PROFILE_URL = "https://profile.vz.gay"
+VZ_PAY_URL = "https://pay.vz.gay"
 VZ_SUPPORT_URL = "https://support.vz.gay"
 
+# ==============================================================================
 # 1. Dedicated Dashboard Cloudflare D1 Database (isolated from vzaccounts-db)
-#    Stores extended user settings: avatar metadata, WHMCS/registrar billing profiles,
-#    public profile privacy & slug tombstones, active devices, and connected app consents.
+#    Stores extended profile, R2 avatar metadata, VZ Pay billing profile,
+#    public profile privacy & slug tombstones, active devices, and connected apps.
 #    Create: npx wrangler d1 create vzdashboard-db
 #    Apply:  npx wrangler d1 execute vzdashboard-db --remote --file=cloudflare/schema.sql
+# ==============================================================================
 [[d1_databases]]
 binding = "DASHBOARD_DB"
 database_name = "vzdashboard-db"
 database_id = "REPLACE_WITH_DASHBOARD_D1_ID"
 
-# 2. Cloudflare KV Namespace for OIDC PKCE state, dashboard sessions, and rate limits
+# ==============================================================================
+# 2. Cloudflare KV Namespace for OIDC PKCE state, dashboard sessions, rate limits
 #    Create: npx wrangler kv namespace create DASHBOARD_KV
+# ==============================================================================
 [[kv_namespaces]]
 binding = "DASHBOARD_KV"
 id = "REPLACE_WITH_DASHBOARD_KV_ID"
 
+# ==============================================================================
 # 3. Cloudflare R2 Bucket for user profile avatars (shared with profile.vz.gay)
 #    Create: npx wrangler r2 bucket create vzaccounts-avatars
+# ==============================================================================
 [[r2_buckets]]
 binding = "AVATARS_R2"
 bucket_name = "vzaccounts-avatars"
 
-# 4. Cloudflare Images Binding (optional server-side optimization; graceful fallback if inactive)
 [images]
 binding = "IMAGES"
 
-# 5. Cloudflare Workers Service Bindings (zero-latency internal RPC to sibling VZ Workers)
-#    Primary Identity Provider (accounts.vz.gay — Single Source of Truth for identity & 2FA):
+# ==============================================================================
+# 4. Core Cloudflare Workers Service Bindings (zero-latency internal RPC)
+# ==============================================================================
 [[services]]
 binding = "VZACCOUNTS"
 service = "vzaccounts"
 
-#    VZ Mail Worker (mail.vz.gay — checks @imy.li mailbox & VZ Links status):
 [[services]]
 binding = "VZMAIL"
 service = "vzmail"
 
-#    Prepared binding for upcoming Public Profile Next.js Worker (profile.vz.gay):
+# ==============================================================================
+# 5. Ecosystem Cross-Worker Service Bindings (uncomment as each Worker exposes
+#    `GET /internal/v1/user-summary?serviceId=<id>&domain=<domain>` via the
+#    migration prompts in `/docs/migration-prompts/`).
+#    Parent-Worker Multiplexing (1 Worker -> multiple subdomain cards):
+#      - VZMAIL      -> mail.vz.gay, links.vz.gay
+#      - VZBUILDER   -> builder.vz.gay, go-blog.vz.gay, business.vz.gay
+#      - VZLIBRARY   -> library/books/comic/manga/science.vz.gay
+#      - VZFITHEALTH -> fit.vz.gay, health.vz.gay
+#      - VZAPP       -> app.vz.gay, play.vz.gay
+#    Note: `wonderplace` is external non-Cloudflare hosting and has no binding.
+#    Note: `blog.vz.gay` (microfeed) & `search.vz.gay` are public-access services.
+# ==============================================================================
+# [[services]]
+# binding = "VZDESK"
+# service = "vzdesk"
+#
+# [[services]]
+# binding = "VZRTC"
+# service = "vzrtc"
+#
+# [[services]]
+# binding = "VZFILES"
+# service = "vzfiles"
+#
+# [[services]]
+# binding = "VZCONVERT"
+# service = "vzconvert"
+#
+# [[services]]
+# binding = "VZBUILDER"
+# service = "vzbuilder"
+#
+# [[services]]
+# binding = "VZLIBRARY"
+# service = "vzlibrary"
+#
+# [[services]]
+# binding = "VZJOURNAL"
+# service = "vzjournal"
+#
+# [[services]]
+# binding = "VZCULTURE"
+# service = "vzculture"
+#
+# [[services]]
+# binding = "VZGREEN"
+# service = "vzgreen"
+#
+# [[services]]
+# binding = "VZMENFESS"
+# service = "vzmenfess"
+#
+# [[services]]
+# binding = "VZFORUM"
+# service = "vzforum"
+#
+# [[services]]
+# binding = "VZFITHEALTH"
+# service = "vzfithealth"
+#
+# [[services]]
+# binding = "VZTOUR"
+# service = "vztour"
+#
+# [[services]]
+# binding = "VZGAMES"
+# service = "vzgames"
+#
+# [[services]]
+# binding = "VZAPP"
+# service = "vz-app-play-hub"
+#
+# [[services]]
+# binding = "VZADS"
+# service = "vzads"
+#
+# [[services]]
+# binding = "VZAI"
+# service = "vz-ai"
+#
+# [[services]]
+# binding = "VZCODEPLACE"
+# service = "vz-codeplace"
+#
+# [[services]]
+# binding = "VZSUPPORT"
+# service = "vzsupport"
+#
+# [[services]]
+# binding = "VZNURDB"
+# service = "nurdb"
+#
 # [[services]]
 # binding = "VZPROFILE"
 # service = "vzprofile"
+#
+# [[services]]
+# binding = "VZPAY"
+# service = "vzpay"
+#
+# [[services]]
+# binding = "VZPLATFORM"
+# service = "vzplatform"
 
-# 6. Production Secrets (configure via `npx wrangler secret put <KEY>`):
-#    See `/docs/dashboard-setup.md` for full deployment instructions.
+# ==============================================================================
+# 6. Optional Direct READ-ONLY D1 Bindings (strictly SELECT + WHERE user-scoped)
+#    Enables immediate read-only activity summaries for legacy Auth0 services
+#    before their Worker migration completes. ZERO write queries are ever issued.
+#    Uncomment with the exact D1 `database_id` from your Cloudflare Dashboard.
+# ==============================================================================
+# [[d1_databases]]
+# binding = "SVC_MAIL_DB"
+# database_name = "vz_mail_db"
+# database_id = "REPLACE_WITH_VZMAIL_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_DESK_DB"
+# database_name = "vz_desk_db"
+# database_id = "REPLACE_WITH_VZDESK_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_BUILDER_DB"
+# database_name = "vz_builder_db"
+# database_id = "REPLACE_WITH_VZBUILDER_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_LIBRARY_DB"
+# database_name = "vz_library_db"
+# database_id = "REPLACE_WITH_VZLIBRARY_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_GAMES_DB"
+# database_name = "vz_games_db"
+# database_id = "REPLACE_WITH_VZGAMES_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_MENFESS_DB"
+# database_name = "vz_menfess_db"
+# database_id = "REPLACE_WITH_VZMENFESS_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_FILES_DB"
+# database_name = "vzfiles_db"
+# database_id = "REPLACE_WITH_VZFILES_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_CODEPLACE_DB"
+# database_name = "vz_codeplace_db"
+# database_id = "REPLACE_WITH_VZCODEPLACE_D1_ID"
+#
+# [[d1_databases]]
+# binding = "SVC_GREEN_DB"
+# database_name = "vz_green_db"
+# database_id = "REPLACE_WITH_VZGREEN_D1_ID"
+
+# ==============================================================================
+# 7. Production Secrets (`npx wrangler secret put <KEY>`):
 #    - SESSION_SECRET
-#    - INTERNAL_RPC_SECRET
+#    - INTERNAL_RPC_SECRET (must match `vzaccounts` and sibling VZ Workers)
+# ==============================================================================

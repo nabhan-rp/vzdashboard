@@ -4,6 +4,8 @@ import {
   clearSessionToken,
   type DashboardSessionResponse,
   type DashboardUser,
+  type EcosystemOverviewResponse,
+  type ServiceUserSnapshot,
 } from './lib/apiClient';
 import type { DashboardSection, ThemePreference } from './lib/dashboardCore';
 import type { Locale } from './lib/i18n';
@@ -16,10 +18,12 @@ import { HomeSection } from './components/sections/HomeSection';
 import { PersonalInfoSection } from './components/sections/PersonalInfoSection';
 import { PrivacyProfileSection } from './components/sections/PrivacyProfileSection';
 import { SecuritySection } from './components/sections/SecuritySection';
+import { ServicesHubSection } from './components/sections/ServicesHubSection';
 import { VzLogo } from './components/UiPrimitives';
 
 const VALID_SECTIONS: readonly DashboardSection[] = [
   'home',
+  'services',
   'personal',
   'security',
   'devices',
@@ -59,6 +63,8 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [previewMode, setPreviewMode] = useState(true);
   const [user, setUser] = useState<DashboardUser | null>(null);
+  const [snapshots, setSnapshots] = useState<ServiceUserSnapshot[]>([]);
+  const [loadingSnapshots, setLoadingSnapshots] = useState(false);
   const [section, setSection] = useState<DashboardSection>(readInitialSection);
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
   const [themePreference, setThemePreference] = useState<ThemePreference>(readInitialTheme);
@@ -85,6 +91,20 @@ export default function App() {
     document.documentElement.lang = locale;
   }, [locale]);
 
+  const loadEcosystemSnapshots = useCallback(async () => {
+    setLoadingSnapshots(true);
+    try {
+      const resp = await apiRequest<EcosystemOverviewResponse>('/api/dashboard/services/overview');
+      if (resp.ok && Array.isArray(resp.data.snapshots)) {
+        setSnapshots(resp.data.snapshots);
+      }
+    } catch {
+      // keep existing snapshots on transient failure
+    } finally {
+      setLoadingSnapshots(false);
+    }
+  }, []);
+
   const loadSession = useCallback(async () => {
     setBooting(true);
     try {
@@ -92,19 +112,26 @@ export default function App() {
       setPreviewMode(Boolean(resp.data.previewMode));
       if (resp.ok && resp.data.authenticated && resp.data.user) {
         setUser(resp.data.user);
+        void loadEcosystemSnapshots();
       } else {
         setUser(null);
+        setSnapshots([]);
       }
     } catch {
       setUser(null);
     } finally {
       setBooting(false);
     }
-  }, []);
+  }, [loadEcosystemSnapshots]);
 
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
+
+  function handleUserUpdated(next: DashboardUser) {
+    setUser(next);
+    void loadEcosystemSnapshots();
+  }
 
   function handleSelectSection(next: DashboardSection) {
     setSection(next);
@@ -155,6 +182,7 @@ export default function App() {
     await apiRequest('/api/dashboard/logout', { method: 'POST' });
     clearSessionToken();
     setUser(null);
+    setSnapshots([]);
   }
 
   async function handleSignIn() {
@@ -165,6 +193,7 @@ export default function App() {
       );
       if (resp.ok && resp.data.user) {
         setUser(resp.data.user);
+        void loadEcosystemSnapshots();
         return;
       }
     }
@@ -209,22 +238,35 @@ export default function App() {
       onSignOut={handleSignOut}
     >
       {section === 'home' && (
-        <HomeSection user={user} locale={locale} onNavigate={handleSelectSection} />
+        <HomeSection
+          user={user}
+          locale={locale}
+          snapshots={snapshots}
+          onNavigate={handleSelectSection}
+        />
+      )}
+      {section === 'services' && (
+        <ServicesHubSection
+          locale={locale}
+          snapshots={snapshots}
+          loadingSnapshots={loadingSnapshots}
+          onRefreshSnapshots={loadEcosystemSnapshots}
+        />
       )}
       {section === 'personal' && (
-        <PersonalInfoSection user={user} locale={locale} onUserUpdated={setUser} />
+        <PersonalInfoSection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
       )}
       {section === 'security' && (
-        <SecuritySection user={user} locale={locale} onUserUpdated={setUser} />
+        <SecuritySection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
       )}
       {section === 'devices' && (
-        <DevicesSection user={user} locale={locale} onUserUpdated={setUser} />
+        <DevicesSection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
       )}
       {section === 'privacy' && (
-        <PrivacyProfileSection user={user} locale={locale} onUserUpdated={setUser} />
+        <PrivacyProfileSection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
       )}
       {section === 'apps' && (
-        <ConnectedAppsSection user={user} locale={locale} onUserUpdated={setUser} />
+        <ConnectedAppsSection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
       )}
       {section === 'data' && (
         <DataSettingsSection
@@ -233,7 +275,7 @@ export default function App() {
           themePreference={themePreference}
           onChangeLocale={handleChangeLocale}
           onChangeThemePreference={handleChangeThemePreference}
-          onUserUpdated={setUser}
+          onUserUpdated={handleUserUpdated}
         />
       )}
     </DashboardShell>

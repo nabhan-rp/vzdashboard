@@ -30,6 +30,7 @@ import {
   sanitizePublicSlug,
   sanitizePublicUrl,
   validateBillingProfile,
+  VZ_ECOSYSTEM_SERVICES,
   type BillingProfileInput,
   type BirthdayDisplayMode,
   type OAuthSocialProvider,
@@ -38,6 +39,10 @@ import {
   type SocialProvider,
   type ThemePreference,
 } from './src/lib/dashboardCore';
+import {
+  buildPlatformCatalogPayload,
+  type ServiceUserSnapshot,
+} from './cloudflare/ecosystemAggregator';
 
 interface AvatarRecord {
   key: string;
@@ -207,7 +212,7 @@ function createSeededState(): PreviewDashboardState {
       billingPhone: '+6281298765432',
       taxId: '',
       preferredCurrency: 'IDR',
-      whoisPrivacyDefault: true,
+      paperlessReceiptDefault: true,
       autoRenewDefault: true,
     },
     publicProfile: {
@@ -531,6 +536,12 @@ async function startServer() {
     });
   });
 
+  // Public VZ Platform & VZ Devs Catalog Endpoint
+  app.get('/api/v1/platform/catalog', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json(buildPlatformCatalogPayload());
+  });
+
   app.post('/api/dashboard/logout', (_req, res) => {
     state.signedIn = false;
     res.json({ ok: true });
@@ -654,10 +665,347 @@ async function startServer() {
     pushActivity(
       state,
       'billing_update',
-      'Memperbarui profil penagihan & registrar domain',
-      'Updated billing & domain registrar profile'
+      'Memperbarui profil penagihan & pembayaran (VZ Pay)',
+      'Updated VZ Pay billing & payment profile'
     );
     res.json({ ok: true, user: serializeDashboardUser(state) });
+  });
+
+  // Read-Only Unified Ecosystem Services Overview (scoped strictly to authenticated user)
+  app.get('/api/dashboard/services/overview', (_req, res) => {
+    const seededMap: Record<string, Omit<ServiceUserSnapshot, 'serviceId'>> = {
+      mail: {
+        connected: true,
+        hasActivity: true,
+        summaryId: `Kotak surat aktif: ${state.vzMail} · 2 pesan belum dibaca`,
+        summaryEn: `Active inbox: ${state.vzMail} · 2 unread messages`,
+        highlights: [
+          { labelId: 'Alamat surat', labelEn: 'Mailbox', value: state.vzMail },
+          { labelId: 'Pesan belum dibaca', labelEn: 'Unread messages', value: '2' },
+        ],
+        lastActivityAt: '2026-12-09T02:15:00.000Z',
+      },
+      links: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 halaman bio aktif · 14 tautan pendek imy.li',
+        summaryEn: '3 active bio pages · 14 imy.li short links',
+        highlights: [
+          { labelId: 'Halaman bio', labelEn: 'Bio pages', value: '3' },
+          { labelId: 'Tautan pendek', labelEn: 'Short links', value: '14' },
+        ],
+        lastActivityAt: '2026-12-08T22:10:00.000Z',
+      },
+      desk: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '12 dokumen tersimpan · 2 formulir aktif · 4 publikasi',
+        summaryEn: '12 saved documents · 2 active forms · 4 publications',
+        highlights: [
+          { labelId: 'Dokumen & lembar kerja', labelEn: 'Docs & sheets', value: '12' },
+          { labelId: 'Formulir aktif', labelEn: 'Active forms', value: '2' },
+          { labelId: 'Publikasi berbagi', labelEn: 'Shared publications', value: '4' },
+        ],
+        lastActivityAt: '2026-12-08T18:30:00.000Z',
+      },
+      'realtime-comm-group': {
+        connected: true,
+        hasActivity: true,
+        summaryId: '4 sesi VZ Room terakhir · 1 tautan VZ Cast aktif',
+        summaryEn: '4 recent VZ Room sessions · 1 active VZ Cast link',
+        highlights: [
+          { labelId: 'Ruang rapat', labelEn: 'Recent rooms', value: '4' },
+          { labelId: 'Tautan Cast', labelEn: 'Cast links', value: '1' },
+        ],
+        lastActivityAt: '2026-12-07T16:40:00.000Z',
+      },
+      files: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 berkas aktif di brankas · 48 MB terpakai',
+        summaryEn: '3 active vault files · 48 MB used',
+        highlights: [
+          { labelId: 'Berkas aktif', labelEn: 'Active files', value: '3' },
+          { labelId: 'Ruang terpakai', labelEn: 'Storage used', value: '48 MB' },
+        ],
+        lastActivityAt: '2026-12-06T11:20:00.000Z',
+      },
+      convert: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '7 konversi berkas selesai bulan ini',
+        summaryEn: '7 file conversions completed this month',
+        highlights: [{ labelId: 'Konversi bulan ini', labelEn: 'This month', value: '7' }],
+        lastActivityAt: '2026-12-05T09:10:00.000Z',
+      },
+      builder: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '2 situs web aktif terpublikasi di VZ Builder',
+        summaryEn: '2 active websites published on VZ Builder',
+        highlights: [
+          { labelId: 'Situs aktif', labelEn: 'Active sites', value: '2' },
+          { labelId: 'Aset media', labelEn: 'Media assets', value: '18' },
+        ],
+        lastActivityAt: '2026-12-07T20:15:00.000Z',
+      },
+      'go-blog': {
+        connected: true,
+        hasActivity: true,
+        summaryId: '5 artikel terbit · 1 draf terjadwal di Go-Blog',
+        summaryEn: '5 published posts · 1 scheduled draft on Go-Blog',
+        highlights: [
+          { labelId: 'Artikel terbit', labelEn: 'Published posts', value: '5' },
+          { labelId: 'Draf terjadwal', labelEn: 'Scheduled drafts', value: '1' },
+        ],
+        lastActivityAt: '2026-12-07T12:00:00.000Z',
+      },
+      business: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '1 etalase studio · 6 produk digital aktif',
+        summaryEn: '1 studio storefront · 6 active digital products',
+        highlights: [
+          { labelId: 'Etalase aktif', labelEn: 'Storefronts', value: '1' },
+          { labelId: 'Produk katalog', labelEn: 'Catalog items', value: '6' },
+        ],
+        lastActivityAt: '2026-12-05T15:30:00.000Z',
+      },
+      library: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '14 koleksi tersimpan lintas buku, komik, manga & sains',
+        summaryEn: '14 saved items across books, comics, manga & science',
+        highlights: [
+          { labelId: 'Total markah', labelEn: 'Total bookmarks', value: '14' },
+          { labelId: 'Rak terbaru', labelEn: 'Latest shelf', value: 'Desain & Sains' },
+        ],
+        lastActivityAt: '2026-12-08T14:05:00.000Z',
+      },
+      books: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '4 buku EPUB sedang dibaca · progres 68%',
+        summaryEn: '4 EPUB books in progress · 68% read',
+        highlights: [
+          { labelId: 'Buku di rak', labelEn: 'Books on shelf', value: '4' },
+          { labelId: 'Selesai dibaca', labelEn: 'Finished', value: '2' },
+        ],
+        lastActivityAt: '2026-12-08T13:20:00.000Z',
+      },
+      comic: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 seri komik favorit tersimpan',
+        summaryEn: '3 favorite comic series saved',
+        highlights: [{ labelId: 'Seri komik', labelEn: 'Comic series', value: '3' }],
+        lastActivityAt: '2026-12-06T19:00:00.000Z',
+      },
+      manga: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '4 seri manga diikuti · bab terbaru ditandai',
+        summaryEn: '4 followed manga series · latest chapter bookmarked',
+        highlights: [{ labelId: 'Seri diikuti', labelEn: 'Followed series', value: '4' }],
+        lastActivityAt: '2026-12-07T23:10:00.000Z',
+      },
+      'science-knowledge': {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 monograf riset & dataset tersimpan',
+        summaryEn: '3 research monographs & datasets saved',
+        highlights: [{ labelId: 'Artikel sains', labelEn: 'Science items', value: '3' }],
+        lastActivityAt: '2026-12-05T11:45:00.000Z',
+      },
+      journal: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '2 draf naskah tersimpan di rak jurnal',
+        summaryEn: '2 manuscript drafts saved on journal shelf',
+        highlights: [{ labelId: 'Draf naskah', labelEn: 'Manuscript drafts', value: '2' }],
+        lastActivityAt: '2026-12-04T10:00:00.000Z',
+      },
+      green: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 aksi hijau diikuti · 12,4 kg CO₂ tercatat',
+        summaryEn: '3 green actions joined · 12.4 kg CO₂ logged',
+        highlights: [
+          { labelId: 'Aksi diikuti', labelEn: 'Actions joined', value: '3' },
+          { labelId: 'Catatan karbon', labelEn: 'Carbon logged', value: '12,4 kg' },
+        ],
+        lastActivityAt: '2026-12-03T07:45:00.000Z',
+      },
+      fit: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '5 sesi latihan pekan ini · target 6 hari beruntun',
+        summaryEn: '5 workouts this week · 6-day active streak',
+        highlights: [
+          { labelId: 'Sesi pekan ini', labelEn: 'Sessions this week', value: '5' },
+          { labelId: 'Rangkaian aktif', labelEn: 'Active streak', value: '6 hari' },
+        ],
+        lastActivityAt: '2026-12-09T00:30:00.000Z',
+      },
+      health: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 artikel kesehatan disimpan · lokasi Bandung terpantau',
+        summaryEn: '3 saved health articles · Bandung air monitor active',
+        highlights: [{ labelId: 'Catatan kesehatan', labelEn: 'Health bookmarks', value: '3' }],
+        lastActivityAt: '2026-12-08T08:00:00.000Z',
+      },
+      app: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '4 aplikasi web tersimpan di koleksi cepat Anda',
+        summaryEn: '4 web apps pinned to your quick collection',
+        highlights: [{ labelId: 'Aplikasi tersimpan', labelEn: 'Saved apps', value: '4' }],
+        lastActivityAt: '2026-12-06T15:20:00.000Z',
+      },
+      play: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '3 aplikasi mini & gim dimainkan bulan ini',
+        summaryEn: '3 mini-apps & games played this month',
+        highlights: [{ labelId: 'Aktivitas Play', labelEn: 'Play history', value: '3' }],
+        lastActivityAt: '2026-12-06T20:10:00.000Z',
+      },
+      games: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '6 gim favorit · skor tertinggi 1.420',
+        summaryEn: '6 favorite games · best score 1,420',
+        highlights: [
+          { labelId: 'Gim favorit', labelEn: 'Favorite games', value: '6' },
+          { labelId: 'Skor tertinggi', labelEn: 'High score', value: '1.420' },
+        ],
+        lastActivityAt: '2026-12-06T22:10:00.000Z',
+      },
+      menfess: {
+        connected: true,
+        hasActivity: true,
+        summaryId: `Handle @${state.username} · 8 pesan masuk`,
+        summaryEn: `Handle @${state.username} · 8 inbox messages`,
+        highlights: [
+          { labelId: 'Handle Menfess', labelEn: 'Menfess handle', value: `@${state.username}` },
+          { labelId: 'Kotak tanya-jawab', labelEn: 'Q&A inbox', value: '8' },
+        ],
+        lastActivityAt: '2026-12-08T21:30:00.000Z',
+      },
+      forum: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '4 topik diskusi · 11 balasan komunitas',
+        summaryEn: '4 discussion threads · 11 community replies',
+        highlights: [
+          { labelId: 'Topik', labelEn: 'Threads', value: '4' },
+          { labelId: 'Balasan', labelEn: 'Replies', value: '11' },
+        ],
+        lastActivityAt: '2026-12-02T15:00:00.000Z',
+      },
+      codeplace: {
+        connected: true,
+        hasActivity: true,
+        summaryId: '1 proyek sumber terbuka terkirim',
+        summaryEn: '1 open-source project submitted',
+        highlights: [{ labelId: 'Kiriman proyek', labelEn: 'Submissions', value: '1' }],
+        lastActivityAt: '2026-11-29T12:00:00.000Z',
+      },
+      profile: {
+        connected: true,
+        hasActivity: true,
+        summaryId: `profile.vz.gay/${state.publicProfile.publicSlug}`,
+        summaryEn: `profile.vz.gay/${state.publicProfile.publicSlug}`,
+        highlights: [
+          {
+            labelId: 'Tautan publik',
+            labelEn: 'Public link',
+            value: `profile.vz.gay/${state.publicProfile.publicSlug}`,
+          },
+          {
+            labelId: 'Visibilitas',
+            labelEn: 'Visibility',
+            value: state.publicProfile.visibility,
+          },
+        ],
+        lastActivityAt: '2026-12-08T10:00:00.000Z',
+      },
+      pay: {
+        connected: true,
+        hasActivity: Boolean(state.billing.city),
+        summaryId: state.billing.city
+          ? `Alamat penagihan siap (${state.billing.city} · ${state.billing.preferredCurrency})`
+          : 'Lengkapi profil penagihan Anda di Info pribadi',
+        summaryEn: state.billing.city
+          ? `Billing profile ready (${state.billing.city} · ${state.billing.preferredCurrency})`
+          : 'Complete your billing profile in Personal info',
+        highlights: [
+          { labelId: 'Kota penagihan', labelEn: 'Billing city', value: state.billing.city || '—' },
+          { labelId: 'Mata uang', labelEn: 'Currency', value: state.billing.preferredCurrency },
+        ],
+        lastActivityAt: null,
+      },
+      wonderplace: {
+        connected: false,
+        hasActivity: false,
+        summaryId: 'Portal hosting eksternal · buka langsung untuk mengelola akun',
+        summaryEn: 'External hosting portal · open directly to manage your account',
+        highlights: [],
+        lastActivityAt: null,
+      },
+    };
+
+    const snapshots: ServiceUserSnapshot[] = VZ_ECOSYSTEM_SERVICES.map((svc) => {
+      const seeded = seededMap[svc.id];
+      if (seeded) return { serviceId: svc.id, ...seeded };
+      const isLive = svc.status === 'live' || Boolean(svc.liveChildren && svc.liveChildren.length > 0);
+      if (svc.accountScope === 'public') {
+        return {
+          serviceId: svc.id,
+          connected: false,
+          hasActivity: false,
+          summaryId: isLive
+            ? 'Akses publik terbuka · tidak memerlukan data akun pribadi'
+            : 'Layanan publik dalam pengembangan',
+          summaryEn: isLive
+            ? 'Open public access · no personal account data required'
+            : 'Public service in development',
+          highlights: [],
+          lastActivityAt: null,
+        };
+      }
+      if (svc.accountScope === 'showcase') {
+        return {
+          serviceId: svc.id,
+          connected: false,
+          hasActivity: false,
+          summaryId: 'Aplikasi showcase aktif ekosistem VZ · buka langsung',
+          summaryEn: 'Live VZ ecosystem showcase app · open directly',
+          highlights: [],
+          lastActivityAt: null,
+        };
+      }
+      return {
+        serviceId: svc.id,
+        connected: isLive,
+        hasActivity: false,
+        summaryId: isLive
+          ? 'Terhubung dengan Akun VZ Anda'
+          : 'Dalam pengembangan & persiapan integrasi',
+        summaryEn: isLive
+          ? 'Available with your VZ Account'
+          : 'In development & integration preparation',
+        highlights: [],
+        lastActivityAt: null,
+      };
+    });
+
+    res.json({
+      ok: true,
+      refreshedAt: new Date().toISOString(),
+      snapshots,
+    });
   });
 
   app.patch('/api/dashboard/public-profile', (req, res) => {

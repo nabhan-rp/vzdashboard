@@ -86,7 +86,7 @@ export function PersonalInfoSection({
   const [claimError, setClaimError] = useState('');
   const [claiming, setClaiming] = useState(false);
 
-  // Billing & Domain Registrar form state
+  // VZ Pay billing profile form state
   const [billing, setBilling] = useState<BillingProfileInput>(user.billing);
   const [billingErrors, setBillingErrors] = useState<Partial<Record<keyof BillingProfileInput, string>>>({});
   const [savingBilling, setSavingBilling] = useState(false);
@@ -238,8 +238,8 @@ export function PersonalInfoSection({
       onUserUpdated(resp.data.user);
       setNotice(
         locale === 'id'
-          ? 'Profil penagihan & registrar domain berhasil disimpan.'
-          : 'Billing & domain registrar profile saved.'
+          ? 'Profil penagihan & pembayaran VZ Pay berhasil disimpan.'
+          : 'VZ Pay billing & payment profile saved.'
       );
     } finally {
       setSavingBilling(false);
@@ -401,7 +401,7 @@ export function PersonalInfoSection({
         />
       </SectionCard>
 
-      {/* 4. Billing & Domain Registrar Profile */}
+      {/* 4. VZ Pay Billing Profile */}
       <SectionCard title={t.billingTitle} subtitle={t.billingSubtitle}>
         <form
           onSubmit={handleSaveBilling}
@@ -485,12 +485,14 @@ export function PersonalInfoSection({
           <div className="space-y-3 border-t border-[#E8EAED] pt-4 dark:border-[#2A303B]">
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm text-[#1F1F1F] dark:text-[#E8EAED]">
-                {t.whoisPrivacyLabel}
+                {t.paperlessReceiptLabel}
               </span>
               <ToggleSwitch
-                checked={billing.whoisPrivacyDefault}
-                onChange={(next) => setBilling((prev) => ({ ...prev, whoisPrivacyDefault: next }))}
-                ariaLabel={t.whoisPrivacyLabel}
+                checked={billing.paperlessReceiptDefault}
+                onChange={(next) =>
+                  setBilling((prev) => ({ ...prev, paperlessReceiptDefault: next }))
+                }
+                ariaLabel={t.paperlessReceiptLabel}
               />
             </div>
             <div className="flex items-center justify-between gap-4">

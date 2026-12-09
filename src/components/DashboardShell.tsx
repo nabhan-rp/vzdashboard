@@ -8,6 +8,7 @@ import {
   Grid,
   Home,
   Laptop,
+  Layers,
   LayoutGrid,
   LogOut,
   Menu,
@@ -88,6 +89,7 @@ export function DashboardShell({
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'home', label: t.navHome, icon: Home },
+    { id: 'services', label: t.navServices, icon: Layers },
     { id: 'personal', label: t.navPersonal, icon: User },
     { id: 'security', label: t.navSecurity, icon: Shield },
     { id: 'devices', label: t.navDevices, icon: Laptop },
@@ -238,28 +240,46 @@ export function DashboardShell({
               </button>
 
               {appsOpen && (
-                <div className="absolute right-0 top-12 z-40 w-[300px] rounded-2xl border border-[#E0E2E0] bg-white p-3 shadow-xl dark:border-[#2E3440] dark:bg-[#1B1F27]">
-                  <p className="px-2 pb-2 text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]">
-                    {t.appsLauncherLabel}
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {VZ_ECOSYSTEM_SERVICES.map((svc) => (
-                      <a
-                        key={svc.id}
-                        href={svc.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex flex-col rounded-xl px-3 py-2.5 transition-colors hover:bg-[#F0F4F9] dark:hover:bg-[#252B36]"
-                      >
-                        <span className="flex items-center justify-between text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                          <span className="truncate">{svc.name}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
-                        </span>
-                        <span className="mt-0.5 truncate text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                          {svc.domain}
-                        </span>
-                      </a>
-                    ))}
+                <div className="absolute right-0 top-12 z-40 w-[320px] rounded-2xl border border-[#E0E2E0] bg-white p-3 shadow-xl dark:border-[#2E3440] dark:bg-[#1B1F27]">
+                  <div className="flex items-center justify-between px-2 pb-2">
+                    <p className="text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      {t.appsLauncherLabel}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppsOpen(false);
+                        handleNavClick('services');
+                      }}
+                      className="text-xs font-medium text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+                    >
+                      {locale === 'id'
+                        ? `Lihat semua (${VZ_ECOSYSTEM_SERVICES.length})`
+                        : `View all (${VZ_ECOSYSTEM_SERVICES.length})`}
+                    </button>
+                  </div>
+                  <div className="grid max-h-[300px] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+                    {VZ_ECOSYSTEM_SERVICES.filter(
+                      (s) => s.status === 'live' && s.accountScope === 'account'
+                    )
+                      .slice(0, 12)
+                      .map((svc) => (
+                        <a
+                          key={svc.id}
+                          href={svc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex flex-col rounded-xl px-3 py-2 transition-colors hover:bg-[#F0F4F9] dark:hover:bg-[#252B36]"
+                        >
+                          <span className="flex items-center justify-between text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                            <span className="truncate">{svc.name}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+                          </span>
+                          <span className="mt-0.5 truncate text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                            {svc.domain}
+                          </span>
+                        </a>
+                      ))}
                   </div>
                 </div>
               )}

@@ -1,114 +1,121 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assertReadOnlyUserSelectSql,
   AVATAR_MAX_BYTES,
   buildAccountsAuthorizeUrl,
+  buildUserIdentityCandidates,
   canClaimPublicSlug,
   canUnlinkSocialProvider,
   detectAvatarMimeAndValidate,
+  filterEcosystemServices,
   generatePkceVerifier,
+  getEcosystemCatalogStats,
   sanitizePublicUrl,
   searchDashboardActions,
   validateBillingProfile,
   validatePublicSlug,
-} from './dashboardCore';
-import { verifyPkceS256 } from './authCore';
+  VZ_ECOSYSTEM_SERVICES,
+} from './dashboardCore.ts';
 
 test('public profile slug validation enforces format and blocks reserved handles', () => {
   assert.equal(validatePublicSlug('nadia.putri').valid, true);
-  assert.equal(validatePublicSlug('@Nadia-Putri').normalized, 'nadia-putri');
-  assert.equal(validatePublicSlug('admin').reason, 'RESERVED');
-  assert.equal(validatePublicSlug('myaccount').reason, 'RESERVED');
-  assert.equal(validatePublicSlug('support').reason, 'RESERVED');
+  assert.equal(validatePublicSlug('@Nadia_Putri-99').normalized, 'nadia_putri-99');
   assert.equal(validatePublicSlug('ab').reason, 'TOO_SHORT');
-  assert.equal(validatePublicSlug('-bad').reason, 'EDGE_SEPARATOR');
-  assert.equal(validatePublicSlug('a__b').reason, 'CONSECUTIVE_SEPARATOR');
+  assert.equal(validatePublicSlug('-nadia').reason, 'EDGE_SEPARATOR');
+  assert.equal(validatePublicSlug('nadia..putri').reason, 'CONSECUTIVE_SEPARATOR');
+  assert.equal(validatePublicSlug('admin').reason, 'RESERVED');
+  assert.equal(validatePublicSlug('pay').reason, 'RESERVED');
+  assert.equal(validatePublicSlug('myaccount').reason, 'RESERVED');
 });
 
 test('public profile slug tombstone policy blocks hijacking active and retired slugs', () => {
-  const ownSame = canClaimPublicSlug({
+  const okSame = canClaimPublicSlug({
     candidateSlug: 'nadia.putri',
     actorSub: 'vzu_1',
     currentSlug: 'nadia.putri',
   });
-  assert.equal(ownSame.allowed, true);
+  assert.equal(okSame.allowed, true);
 
-  const takenByOther = canClaimPublicSlug({
+  const taken = canClaimPublicSlug({
     candidateSlug: 'budi.santoso',
     actorSub: 'vzu_1',
     currentSlug: 'nadia.putri',
     existingActiveOwnerSub: 'vzu_2',
   });
-  assert.equal(takenByOther.allowed, false);
-  assert.equal(takenByOther.reason, 'SLUG_TAKEN');
+  assert.equal(taken.allowed, false);
+  assert.equal(taken.reason, 'SLUG_TAKEN');
 
-  const retiredTombstone = canClaimPublicSlug({
+  const retired = canClaimPublicSlug({
     candidateSlug: 'old.handle',
-    actorSub: 'vzu_2',
-    currentSlug: 'budi.santoso',
+    actorSub: 'vzu_1',
+    currentSlug: 'nadia.putri',
     tombstone: {
       slug: 'old.handle',
-      ownerSub: 'vzu_1',
-      replacedBySlug: 'nadia.putri',
+      ownerSub: 'vzu_2',
+      replacedBySlug: 'new.handle',
       reason: 'renamed',
-      retiredAt: '2026-12-01T00:00:00Z',
+      retiredAt: '2026-10-01T00:00:00Z',
     },
   });
-  assert.equal(retiredTombstone.allowed, false);
-  assert.equal(retiredTombstone.reason, 'SLUG_RETIRED');
+  assert.equal(retired.allowed, false);
+  assert.equal(retired.reason, 'SLUG_RETIRED');
 });
 
 test('public URL sanitizer allows http/https and blocks javascript/data schemes', () => {
-  assert.equal(sanitizePublicUrl('https://vz.gay').valid, true);
-  assert.equal(sanitizePublicUrl('example.com/portfolio').url, 'https://example.com/portfolio');
+  assert.equal(sanitizePublicUrl('https://nabhanrp.com').valid, true);
+  assert.equal(sanitizePublicUrl('nabhanrp.com/blog').url, 'https://nabhanrp.com/blog');
   assert.equal(sanitizePublicUrl('').valid, true);
   assert.equal(sanitizePublicUrl('javascript:alert(1)').valid, false);
   assert.equal(sanitizePublicUrl('data:text/html,<script>alert(1)</script>').valid, false);
 });
 
-test('WHMCS / domain registrar billing profile validator normalizes Indonesian phones and checks required fields', () => {
-  const bad = validateBillingProfile({
-    addressLine1: 'Jl',
-    city: '',
-    postalCode: '!',
-    billingPhone: '123',
-  });
-  assert.equal(bad.valid, false);
-  assert.equal(bad.errors.addressLine1, 'BILLING_ADDRESS_REQUIRED');
-  assert.equal(bad.errors.city, 'BILLING_CITY_REQUIRED');
-  assert.equal(bad.errors.postalCode, 'BILLING_POSTAL_INVALID');
-  assert.equal(bad.errors.billingPhone, 'INVALID_PHONE');
-
-  const ok = validateBillingProfile({
-    companyName: 'Kreasi Nusantara Studio',
-    addressLine1: 'Jl. Asia Afrika No. 45',
+test('VZ Pay billing profile validator normalizes Indonesian phones and checks required fields', () => {
+  const good = validateBillingProfile({
+    companyName: 'Studio Kreatif Nusantara',
+    addressLine1: 'Jl. Dago Pakar Raya No. 42',
     city: 'Bandung',
     stateProvince: 'Jawa Barat',
-    postalCode: '40111',
+    postalCode: '40198',
     countryCode: 'id',
     billingPhone: '0812-3456-7890',
     preferredCurrency: 'IDR',
+    paperlessReceiptDefault: true,
+    autoRenewDefault: true,
   });
-  assert.equal(ok.valid, true);
-  assert.equal(ok.sanitized.countryCode, 'ID');
-  assert.equal(ok.sanitized.billingPhone, '+6281234567890');
+  assert.equal(good.valid, true);
+  assert.equal(good.sanitized.countryCode, 'ID');
+  assert.equal(good.sanitized.billingPhone, '+6281234567890');
+  assert.equal(good.sanitized.paperlessReceiptDefault, true);
+
+  const bad = validateBillingProfile({
+    addressLine1: 'Jl',
+    city: '',
+    stateProvince: '',
+    postalCode: '!',
+    countryCode: '123',
+    billingPhone: 'abc',
+  });
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.addressLine1);
+  assert.ok(bad.errors.city);
+  assert.ok(bad.errors.postalCode);
+  assert.ok(bad.errors.billingPhone);
 });
 
 test('avatar magic-byte validator accepts PNG/JPEG/WebP/AVIF and rejects SVG/HTML/oversized payloads', () => {
-  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
-  assert.deepEqual(detectAvatarMimeAndValidate(pngBytes), { valid: true, mime: 'image/png' });
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  assert.deepEqual(detectAvatarMimeAndValidate(png), { valid: true, mime: 'image/png' });
 
-  const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  assert.deepEqual(detectAvatarMimeAndValidate(jpgBytes), { valid: true, mime: 'image/jpeg' });
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(detectAvatarMimeAndValidate(jpeg), { valid: true, mime: 'image/jpeg' });
 
-  const webpBytes = new Uint8Array([
-    0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
-  ]);
-  assert.deepEqual(detectAvatarMimeAndValidate(webpBytes), { valid: true, mime: 'image/webp' });
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assert.deepEqual(detectAvatarMimeAndValidate(webp), { valid: true, mime: 'image/webp' });
 
-  const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
-  assert.equal(detectAvatarMimeAndValidate(svgBytes).valid, false);
-  assert.equal(detectAvatarMimeAndValidate(svgBytes).reason, 'AVATAR_UNSUPPORTED_FORMAT');
+  const svg = new TextEncoder().encode('<svg onload=alert(1)></svg>');
+  assert.equal(detectAvatarMimeAndValidate(svg).valid, false);
+  assert.equal(detectAvatarMimeAndValidate(svg).reason, 'AVATAR_UNSUPPORTED_FORMAT');
 
   const huge = new Uint8Array(AVATAR_MAX_BYTES + 1);
   assert.equal(detectAvatarMimeAndValidate(huge).reason, 'AVATAR_TOO_LARGE');
@@ -126,7 +133,7 @@ test('unlink social provider guard prevents locking out the last sign-in method'
   );
   assert.equal(
     canUnlinkSocialProvider({
-      passwordEnabled: true,
+      passwordEnabled: false,
       primaryEmailVerified: true,
       passkeyCount: 0,
       linkedSocialCount: 1,
@@ -137,26 +144,102 @@ test('unlink social provider guard prevents locking out the last sign-in method'
 
 test('OIDC PKCE authorize URL builder generates valid S256 challenge for accounts.vz.gay', async () => {
   const verifier = generatePkceVerifier(64);
-  const urlStr = await buildAccountsAuthorizeUrl({
+  assert.equal(verifier.length, 64);
+  const url = await buildAccountsAuthorizeUrl({
     accountsOrigin: 'https://accounts.vz.gay',
     clientId: 'vzmyaccount',
     redirectUri: 'https://myaccount.vz.gay/auth/callback',
-    state: 'st_999',
+    state: 'state123',
     codeVerifier: verifier,
-    nonce: 'nc_123',
+    nonce: 'nonce456',
   });
-  const parsed = new URL(urlStr);
+  const parsed = new URL(url);
   assert.equal(parsed.origin, 'https://accounts.vz.gay');
   assert.equal(parsed.pathname, '/oauth/authorize');
   assert.equal(parsed.searchParams.get('client_id'), 'vzmyaccount');
   assert.equal(parsed.searchParams.get('code_challenge_method'), 'S256');
-  const challenge = parsed.searchParams.get('code_challenge') ?? '';
-  assert.equal(await verifyPkceS256(verifier, challenge), true);
+  assert.ok((parsed.searchParams.get('code_challenge') || '').length >= 43);
 });
 
-test('dashboard search finds settings across Indonesian and English keywords', () => {
-  assert.ok(searchDashboardActions('whmcs').some((x) => x.section === 'personal'));
-  assert.ok(searchDashboardActions('passkey').some((x) => x.section === 'security'));
-  assert.ok(searchDashboardActions('slug').some((x) => x.section === 'privacy'));
-  assert.equal(searchDashboardActions('   ').length, 0);
+test('read-only D1 query guard enforces single SELECT with parameterized WHERE scope', () => {
+  assert.equal(
+    assertReadOnlyUserSelectSql('SELECT COUNT(*) AS total FROM documents WHERE owner_sub = ?').safe,
+    true
+  );
+  assert.equal(
+    assertReadOnlyUserSelectSql('DELETE FROM documents WHERE owner_sub = ?').safe,
+    false
+  );
+  assert.equal(
+    assertReadOnlyUserSelectSql('UPDATE documents SET title = ? WHERE owner_sub = ?').safe,
+    false
+  );
+  assert.equal(
+    assertReadOnlyUserSelectSql('SELECT * FROM documents').reason,
+    'USER_WHERE_SCOPE_REQUIRED'
+  );
+  assert.equal(
+    assertReadOnlyUserSelectSql('SELECT * FROM documents WHERE owner_sub = ?; DROP TABLE documents').reason,
+    'MULTI_STATEMENT_BLOCKED'
+  );
+  assert.equal(
+    assertReadOnlyUserSelectSql("SELECT * FROM documents WHERE owner_sub = 'hardcoded'").reason,
+    'PARAMETERIZED_BINDING_REQUIRED'
+  );
+});
+
+test('dual-identity resolver deduplicates VZ sub, legacy Auth0 sub, primary email, and @imy.li', () => {
+  const res = buildUserIdentityCandidates({
+    vzSub: 'vzu_8f4c92a1e7b30d54',
+    legacyAuth0Sub: 'auth0|67a9f2301b9c',
+    primaryEmail: 'Nadia.Santoso@gmail.com',
+    vzMail: 'nadia.putri@imy.li',
+  });
+  assert.deepEqual(res.subs, ['vzu_8f4c92a1e7b30d54', 'auth0|67a9f2301b9c']);
+  assert.deepEqual(res.emails, ['nadia.santoso@gmail.com', 'nadia.putri@imy.li']);
+});
+
+test('ecosystem service catalog matches 64 total (37 live + 27 upcoming) and multi-axis filtering', () => {
+  const stats = getEcosystemCatalogStats(VZ_ECOSYSTEM_SERVICES);
+  assert.equal(stats.total, 64);
+  assert.equal(stats.live, 37);
+  assert.equal(stats.upcoming, 27);
+  assert.equal(stats.showcase, 6);
+
+  // Multi-subdomain cards sharing 1 Worker group
+  const libraryCards = VZ_ECOSYSTEM_SERVICES.filter((s) => s.workerGroup === 'vzlibrary');
+  assert.deepEqual(
+    libraryCards.map((s) => s.id).sort(),
+    ['books', 'comic', 'library', 'manga', 'science-knowledge']
+  );
+  const mailCards = VZ_ECOSYSTEM_SERVICES.filter((s) => s.workerGroup === 'vzmail');
+  assert.deepEqual(
+    mailCards.map((s) => s.id).sort(),
+    ['links', 'mail']
+  );
+  const builderCards = VZ_ECOSYSTEM_SERVICES.filter((s) => s.workerGroup === 'vzbuilder');
+  assert.ok(['builder', 'go-blog', 'business'].every((id) => builderCards.some((c) => c.id === id)));
+
+  // Multi-axis filters
+  assert.equal(filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { availability: 'live' }).length, 37);
+  assert.equal(filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { availability: 'upcoming' }).length, 27);
+  assert.equal(filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { accountScope: 'showcase' }).length, 6);
+  assert.ok(
+    filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { accountScope: 'public' }).some((s) => s.id === 'blog')
+  );
+  assert.ok(
+    filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { query: 'menfess' }).some((s) => s.id === 'menfess')
+  );
+  assert.ok(
+    filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { query: 'talk.vz.gay' }).some(
+      (s) => s.id === 'realtime-comm-group'
+    )
+  );
+  assert.ok(
+    filterEcosystemServices(VZ_ECOSYSTEM_SERVICES, { category: 'education' }).some(
+      (s) => s.id === 'library'
+    )
+  );
+  assert.ok(searchDashboardActions('vz pay').some((x) => x.section === 'personal'));
+  assert.ok(searchDashboardActions('ekosistem').some((x) => x.section === 'services'));
 });

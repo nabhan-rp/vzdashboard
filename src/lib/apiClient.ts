@@ -116,6 +116,28 @@ export interface DashboardUser {
   createdAt: string;
 }
 
+export interface ServiceUserHighlight {
+  labelId: string;
+  labelEn: string;
+  value: string;
+}
+
+export interface ServiceUserSnapshot {
+  serviceId: string;
+  connected: boolean;
+  hasActivity: boolean;
+  summaryId: string;
+  summaryEn: string;
+  highlights: ServiceUserHighlight[];
+  lastActivityAt: string | null;
+}
+
+export interface EcosystemOverviewResponse {
+  ok: boolean;
+  refreshedAt: string;
+  snapshots: ServiceUserSnapshot[];
+}
+
 export interface DashboardSessionResponse {
   authenticated: boolean;
   previewMode?: boolean;
