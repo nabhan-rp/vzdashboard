@@ -54,6 +54,7 @@ import {
 interface Env extends EcosystemAggregatorEnv {
   ASSETS: CfFetcher;
   DASHBOARD_DB: CfD1Database;
+  BILLING_DB?: CfD1Database;
   DASHBOARD_KV: CfKVNamespace;
   AVATARS_R2?: CfR2Bucket;
   VZACCOUNTS?: CfFetcher;
@@ -64,6 +65,10 @@ interface Env extends EcosystemAggregatorEnv {
   VZ_OIDC_SCOPE?: string;
   SESSION_SECRET?: string;
   INTERNAL_RPC_SECRET?: string;
+}
+
+function getBillingDb(env: Env): CfD1Database {
+  return env.BILLING_DB ?? env.DASHBOARD_DB;
 }
 
 interface DashboardSession {
@@ -214,9 +219,8 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     .bind(session.ownerSub)
     .first<Record<string, string | number | null>>();
 
-  const billing = await env.DASHBOARD_DB.prepare(
-    `SELECT * FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`
-  )
+  const billing = await getBillingDb(env)
+    .prepare(`SELECT * FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`)
     .bind(session.ownerSub)
     .first<Record<string, string | number | null>>();
 
@@ -477,6 +481,61 @@ export default {
             showEcosystemBadges: Boolean(row.show_ecosystem_badges),
             socialLinks: row.show_social_links ? JSON.parse(String(row.social_links_json || '[]')) : [],
           },
+        });
+      }
+
+      if (path === '/internal/v1/billing/profile' && request.method === 'GET') {
+        const ownerSub = (
+          url.searchParams.get('ownerSub') ||
+          request.headers.get('X-VZ-User-Sub') ||
+          ''
+        ).trim();
+        if (!ownerSub) {
+          return json({ ok: false, error: 'MISSING_OWNER_SUB' }, 400);
+        }
+
+        const billing = await getBillingDb(env)
+          .prepare(`SELECT * FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`)
+          .bind(ownerSub)
+          .first<Record<string, string | number | null>>();
+
+        const profile = await env.DASHBOARD_DB.prepare(
+          `SELECT display_name, first_name, middle_name, last_name, primary_email, vz_mail
+           FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+        )
+          .bind(ownerSub)
+          .first<Record<string, string | null>>();
+
+        return json({
+          ok: true,
+          ownerSub,
+          customer: profile
+            ? {
+                displayName: profile.display_name || '',
+                fullName: [profile.first_name, profile.middle_name, profile.last_name]
+                  .filter(Boolean)
+                  .join(' '),
+                primaryEmail: profile.primary_email || '',
+                vzMail: profile.vz_mail || '',
+              }
+            : null,
+          billing: billing
+            ? {
+                companyName: String(billing.company_name ?? ''),
+                addressLine1: String(billing.address_line1 ?? ''),
+                addressLine2: String(billing.address_line2 ?? ''),
+                city: String(billing.city ?? ''),
+                stateProvince: String(billing.state_province ?? ''),
+                postalCode: String(billing.postal_code ?? ''),
+                countryCode: String(billing.country_code ?? 'ID'),
+                billingPhone: String(billing.billing_phone ?? ''),
+                taxId: String(billing.tax_id ?? ''),
+                preferredCurrency: billing.preferred_currency === 'USD' ? 'USD' : 'IDR',
+                paperlessReceiptDefault: Boolean(billing.paperless_receipt_default ?? 1),
+                autoRenewDefault: Boolean(billing.auto_renew_default ?? 1),
+                updatedAt: billing.updated_at ? String(billing.updated_at) : null,
+              }
+            : null,
         });
       }
 
@@ -826,8 +885,9 @@ export default {
           return json({ ok: false, error: firstErr, fieldErrors: check.errors }, 400);
         }
         const b = check.sanitized;
-        await env.DASHBOARD_DB.prepare(
-          `INSERT INTO user_billing_profiles (
+        await getBillingDb(env)
+          .prepare(
+            `INSERT INTO user_billing_profiles (
             owner_sub, company_name, address_line1, address_line2, city, state_province,
             postal_code, country_code, billing_phone, tax_id, preferred_currency,
             paperless_receipt_default, auto_renew_default, updated_at
@@ -879,9 +939,8 @@ export default {
         )
           .bind(session.ownerSub)
           .first<{ public_slug: string | null }>();
-        const bill = await env.DASHBOARD_DB.prepare(
-          `SELECT city, preferred_currency FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`
-        )
+        const bill = await getBillingDb(env)
+          .prepare(`SELECT city, preferred_currency FROM user_billing_profiles WHERE owner_sub = ? LIMIT 1`)
           .bind(session.ownerSub)
           .first<{ city: string | null; preferred_currency: string | null }>();
 

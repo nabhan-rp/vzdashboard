@@ -38,9 +38,10 @@ Dokumen ini adalah panduan pusat untuk menjalankan portal **`myaccount.vz.gay` (
      3. `primaryEmail` & `vzMail` (`username@vz.gay`)
    - Data lama milik pengguna di seluruh layanan (dokumen VZ Desk, skor VZ Games, bio VZ Links, post VZ Menfess, dll.) **tidak hilang** saat beralih dari Auth0 ke `accounts.vz.gay`.
 
-4. **Billing & Pembayaran Terpadu ke VZ Pay (`pay.vz.gay`)**
+4. **Pemisahan Database Penagihan (`vzpay-billing-db`) vs. Payment Gateway (`vzpay-db`)**
    - Seluruh referensi lama WHOIS / registrar domain / WHMCS telah dibersihkan total.
-   - Tabel `user_billing_profiles` kini menyimpan alamat penagihan, nomor telepon, preferensi struk digital (`paperless_receipt_default`), dan perpanjangan otomatis (`auto_renew_default`) yang dipakai langsung oleh `pay.vz.gay`.
+   - Tabel `user_billing_profiles` dipisahkan ke D1 tersendiri **`vzpay-billing-db` (`BILLING_DB`, `cloudflare/schema-billing.sql`)**: pengguna mengubah alamat penagihan, nomor telepon, NPWP, preferensi struk digital (`paperless_receipt_default`), dan perpanjangan otomatis (`auto_renew_default`) langsung dari **`myaccount.vz.gay` (Single Writer)**.
+   - Worker **`pay.vz.gay` (`vzpay`)** bertindak sebagai *payment gateway executor* yang membaca `vzpay-billing-db` secara **read-only** (via binding D1 read-only atau Service Binding `GET /internal/v1/billing/profile`), sambil menjaga transaksi inbound/outbound, daftar merchant, kategori layanan berbayar, serta integrasi API **`tripay.co.id`** di D1 finansial terpisah miliknya sendiri (**`vzpay-db`**).
 
 ---
 
@@ -49,11 +50,15 @@ Dokumen ini adalah panduan pusat untuk menjalankan portal **`myaccount.vz.gay` (
 ### A. Provisioning Resource Cloudflare
 
 ```bash
-# 1. Buat database D1 khusus myaccount.vz.gay
+# 1. Buat database D1 khusus myaccount.vz.gay (profil, privasi publik, perangkat, log)
 wrangler d1 create vzdashboard-db
 
-# 2. Terapkan schema terbaru (sudah memakai owner_sub, legacy_auth0_sub, paperless_receipt_default)
+# 1b. Buat database D1 khusus profil alamat penagihan VZ Pay (`BILLING_DB`)
+wrangler d1 create vzpay-billing-db
+
+# 2. Terapkan kedua schema D1
 wrangler d1 execute vzdashboard-db --remote --file=./cloudflare/schema.sql
+wrangler d1 execute vzpay-billing-db --remote --file=./cloudflare/schema-billing.sql
 
 # 3. Buat KV Namespace untuk sesi OIDC PKCE & rate limit
 wrangler kv namespace create DASHBOARD_KV
@@ -62,7 +67,7 @@ wrangler kv namespace create DASHBOARD_KV
 wrangler r2 bucket create vzaccounts-avatars
 ```
 
-Salin `database_id` dan KV `id` hasil perintah di atas ke file `/wrangler.toml`.
+Salin kedua `database_id` (`DASHBOARD_DB` dan `BILLING_DB`) serta KV `id` hasil perintah di atas ke file `/wrangler.toml`.
 
 ### B. Secrets Wajib di Cloudflare Workers (`vzdashboard`)
 

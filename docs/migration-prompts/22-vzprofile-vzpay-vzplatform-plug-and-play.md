@@ -27,18 +27,25 @@ INTEGRASI PLUG-AND-PLAY DENGAN vzdashboard (myaccount.vz.gay):
 
 ---
 
-## 2. Master Prompt `vzpay` (`pay.vz.gay` — Pembayaran, Langganan & Penagihan VZ)
+## 2. Master Prompt `vzpay` (`pay.vz.gay` — Payment Gateway Ekosistem VZ)
 
 ```text
-Bangun proyek vzpay untuk domain https://pay.vz.gay menggunakan React 19 + Vite + Cloudflare Workers (D1 khusus transaksi vz_pay_db + KV) dengan tema desain seragam bersama myaccount.vz.gay (Light & Dark Mode, Indonesia/English).
+Bangun proyek vzpay untuk domain https://pay.vz.gay menggunakan React 19 + Vite + Cloudflare Workers sebagai Payment Gateway & eksekutor pembayaran ekosistem VZ (tema desain seragam dengan myaccount.vz.gay, Light & Dark Mode, Indonesia/English).
 
-INTEGRASI PLUG-AND-PLAY DENGAN accounts.vz.gay & vzdashboard (myaccount.vz.gay):
-1. Autentikasi pengguna memakai OIDC Authorization Code + PKCE (S256) ke https://accounts.vz.gay (tanpa Auth0, tanpa WHMCS, tanpa modul WHOIS domain registrar).
-2. Tambahkan Service Binding ke vzdashboard (VZDASHBOARD) di wrangler.toml:
-   - Baca profil alamat penagihan, nomor telepon, paperlessReceiptDefault, dan autoRenewDefault milik user dari vzdashboard secara read-only agar pengguna tidak perlu mengisi alamat penagihan dua kali.
+ARSITEKTUR DATABASE TERPISAH (KEAMANAN & ISOLASI):
+1. D1 Utama Transaksi milik vzpay sendiri (`VZPAY_DB` / `vzpay-db`):
+   - Mencatat transaksi inbound & outbound (ledger, invoice, idempotency key, status pembayaran, settlement).
+   - Daftar merchants internal/eksternal ekosistem VZ & kategori layanan berbayar.
+   - Log permintaan & callback/webhook API gateway pembayaran `tripay.co.id` (validasi signature HMAC constant-time, private key & merchant code hanya di Cloudflare Secrets).
+2. Konsumsi Profil Alamat Penagihan Pengguna secara STRICTLY READ-ONLY dari `vzpay-billing-db` (`BILLING_DB`) / Service Binding `VZDASHBOARD`:
+   - `pay.vz.gay` TIDAK boleh mengubah `user_billing_profiles` (Single Writer adalah `myaccount.vz.gay`).
+   - Bind `vzpay-billing-db` secara read-only (hanya SELECT WHERE owner_sub = ?) atau panggil `GET https://vzdashboard.internal/internal/v1/billing/profile?ownerSub=<sub...>` via Service Binding `VZDASHBOARD` (`X-VZ-Internal-Secret`) saat membuat invoice / meneruskan data pelanggan ke API `tripay.co.id`.
    - Tautkan tombol "Ubah alamat penagihan" langsung ke https://myaccount.vz.gay/?section=personal.
-3. Sediakan endpoint internal read-only GET /internal/v1/user-summary (terlindungi X-VZ-Internal-Secret) agar saldo/langganan aktif & faktur terbaru user otomatis tampil di kartu layanan VZ Pay pada portal myaccount.vz.gay.
-4. Pastikan validasi webhook pembayaran menggunakan verifikasi tanda tangan kriptografi (HMAC constant-time), idempotency key pada tabel transaksi, dan nol jargon teknis di UI publik.
+
+INTEGRASI PLUG-AND-PLAY LAINNYA:
+3. Autentikasi pengguna memakai OIDC Authorization Code + PKCE (S256) ke https://accounts.vz.gay (tanpa Auth0, tanpa WHMCS, tanpa modul WHOIS).
+4. Sediakan endpoint internal read-only `GET /internal/v1/user-summary?serviceId=pay&domain=pay.vz.gay` (terlindungi X-VZ-Internal-Secret) agar saldo/langganan aktif & faktur terbaru user tampil di kartu VZ Pay pada myaccount.vz.gay.
+5. Pastikan nol jargon teknis Cloudflare/D1/Tripay/HMAC di UI publik pengguna.
 ```
 
 ---

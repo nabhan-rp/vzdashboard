@@ -34,23 +34,10 @@ CREATE TABLE IF NOT EXISTS dashboard_profiles (
 CREATE INDEX IF NOT EXISTS idx_dashboard_profiles_legacy_sub
   ON dashboard_profiles (legacy_auth0_sub);
 
--- Billing & Payment Profile for VZ Pay (pay.vz.gay) & VZ Unify subscriptions
-CREATE TABLE IF NOT EXISTS user_billing_profiles (
-  owner_sub TEXT PRIMARY KEY,
-  company_name TEXT NOT NULL DEFAULT '',
-  address_line1 TEXT NOT NULL DEFAULT '',
-  address_line2 TEXT NOT NULL DEFAULT '',
-  city TEXT NOT NULL DEFAULT '',
-  state_province TEXT NOT NULL DEFAULT '',
-  postal_code TEXT NOT NULL DEFAULT '',
-  country_code TEXT NOT NULL DEFAULT 'ID',
-  billing_phone TEXT NOT NULL DEFAULT '',
-  tax_id TEXT NOT NULL DEFAULT '',
-  preferred_currency TEXT NOT NULL DEFAULT 'IDR',
-  paperless_receipt_default INTEGER NOT NULL DEFAULT 1,
-  auto_renew_default INTEGER NOT NULL DEFAULT 1,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+-- NOTE: `user_billing_profiles` has been separated into its own dedicated Cloudflare D1
+-- database (`vzpay-billing-db`, binding `BILLING_DB`) defined in `cloudflare/schema-billing.sql`.
+-- `myaccount.vz.gay` is the single writer for user billing profiles, while `pay.vz.gay`
+-- consumes it strictly read-only alongside its own payment-gateway ledger D1 (`vzpay-db`).
 
 -- Public Profile Settings consumed by `profile.vz.gay` (Next.js SSR Worker) via Service Binding
 CREATE TABLE IF NOT EXISTS public_profile_settings (

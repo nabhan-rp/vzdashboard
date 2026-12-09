@@ -52,8 +52,8 @@ VZ_SUPPORT_URL = "https://support.vz.gay"
 
 # ==============================================================================
 # 1. Dedicated Dashboard Cloudflare D1 Database (isolated from vzaccounts-db)
-#    Stores extended profile, R2 avatar metadata, VZ Pay billing profile,
-#    public profile privacy & slug tombstones, active devices, and connected apps.
+#    Stores extended profile, R2 avatar metadata, public profile privacy & slug
+#    tombstones, active devices, connected apps, and security audit logs.
 #    Create: npx wrangler d1 create vzdashboard-db
 #    Apply:  npx wrangler d1 execute vzdashboard-db --remote --file=cloudflare/schema.sql
 # ==============================================================================
@@ -61,6 +61,22 @@ VZ_SUPPORT_URL = "https://support.vz.gay"
 binding = "DASHBOARD_DB"
 database_name = "vzdashboard-db"
 database_id = "REPLACE_WITH_DASHBOARD_D1_ID"
+
+# ==============================================================================
+# 1b. Dedicated Billing Profile Cloudflare D1 Database (`vzpay-billing-db`)
+#     Stores `user_billing_profiles` (alamat penagihan, telepon, NPWP, mata uang,
+#     preferensi faktur digital & perpanjangan otomatis).
+#     - Writable by `vzdashboard` (`myaccount.vz.gay`) as Single Writer
+#     - Read-only consumed by `vzpay` (`pay.vz.gay`) payment gateway Worker
+#       (separate from `vzpay-db` which holds inbound/outbound transactions,
+#       merchants, paid service categories, and Tripay API logs).
+#     Create: npx wrangler d1 create vzpay-billing-db
+#     Apply:  npx wrangler d1 execute vzpay-billing-db --remote --file=cloudflare/schema-billing.sql
+# ==============================================================================
+[[d1_databases]]
+binding = "BILLING_DB"
+database_name = "vzpay-billing-db"
+database_id = "REPLACE_WITH_BILLING_D1_ID"
 
 # ==============================================================================
 # 2. Cloudflare KV Namespace for OIDC PKCE state, dashboard sessions, rate limits
