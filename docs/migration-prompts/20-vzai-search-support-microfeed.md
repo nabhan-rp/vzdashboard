@@ -25,17 +25,14 @@ TUGAS WAJIB:
 
 ---
 
-## B. `search-engine` (`search.vz.gay`) — Worker `search-engine`
+## B. `search-engine` (`search.vz.gay`) — Cloudflare Pages `searchgay` (`searchgay.pages.dev`)
 
 ```text
-Integrasikan proyek search-engine (Worker: search-engine, domain: search.vz.gay) dengan Akun VZ (accounts.vz.gay) secara opsional (pencarian tetap bisa dipakai publik tanpa login, namun user yang masuk bisa menyimpan preferensi) dan tambahkan endpoint ringkasan read-only ke myaccount.vz.gay.
+Integrasikan proyek search-engine (Cloudflare Pages: searchgay / searchgay.pages.dev, Pages Functions di folder functions/, domain: search.vz.gay) dengan Akun VZ (accounts.vz.gay) secara opsional (pencarian tetap bisa dipakai publik tanpa login, namun user yang masuk bisa menyimpan preferensi di browser/akun).
 
 TUGAS WAJIB:
 1. Tambahkan dukungan OIDC PKCE (S256) opsional ke https://accounts.vz.gay untuk menyimpan preferensi pencarian (bahasa, safe-search, tampilan).
-2. Tambah endpoint read-only GET /internal/v1/user-summary (verifikasi constant-time header X-VZ-Internal-Secret terhadap env.INTERNAL_RPC_SECRET):
-   - Baca header X-VZ-User-Sub, X-VZ-Legacy-Sub, X-VZ-User-Email, X-VZ-Mail.
-   - Jalankan bacaan strictly read-only untuk preferensi/bookmark pencarian user jika tersedia (nol mutasi).
-   - Kembalikan JSON dengan serviceId: "vzsearch", status: "active", headline, itemCount, lastActivityAt, dan highlights.
+2. Pertahankan struktur Cloudflare Pages (`index.html`, `js/`, `css/`, `functions/`) untuk project `searchgay` (`searchgay.pages.dev`). Karena `search.vz.gay` berstatus Akses Publik di myaccount.vz.gay dan berjalan di Cloudflare Pages, tidak diperlukan Workers Service Binding.
 3. Tautkan ikon profil / menu aplikasi di pojok kanan atas search.vz.gay ke https://myaccount.vz.gay tanpa istilah teknis di UI publik.
 ```
 

@@ -185,7 +185,7 @@ service = "vzaccounts"
 #
 # [[services]]
 # binding = "VZAPP"
-# service = "vz-app-play-hub"
+# service = "vzapp"
 #
 # [[services]]
 # binding = "VZADS"
@@ -193,7 +193,7 @@ service = "vzaccounts"
 #
 # [[services]]
 # binding = "VZCODEPLACE"
-# service = "vz-codeplace"
+# service = "vzcodeplace"
 #
 # [[services]]
 # binding = "VZSUPPORT"

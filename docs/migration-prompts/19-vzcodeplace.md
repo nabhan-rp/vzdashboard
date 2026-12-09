@@ -1,7 +1,7 @@
 # Prompt Migrasi — `vzcodeplace` (VZ Codeplace — Direktori & Proyek Kode)
 
 - **Repo:** `github.com/nabhan-rp/vzcodeplace`
-- **Cloudflare Worker:** `vz-codeplace`
+- **Cloudflare Worker:** `vzcodeplace` (di `wrangler.toml` repo lama tertulis `name = "vz-codeplace"`, sedangkan nama Worker aktif di Cloudflare Dashboard adalah `vzcodeplace`)
 - **Stack:** React 19 + Vite + D1 (`vz_codeplace_db`: `codeplace_submissions` dengan `contact_email`)
 - **Domain:** `codeplace.vz.gay`
 
@@ -10,7 +10,7 @@
 ## Prompt Siap Copy-Paste (Google AI Studio / Antigravity IDE / Copilot)
 
 ```text
-Migrasi proyek vzcodeplace (Worker: vz-codeplace, D1: vz_codeplace_db, tabel: codeplace_submissions dengan contact_email, React 19 + Vite, domain: codeplace.vz.gay) dari @auth0/auth0-react ke Akun VZ (accounts.vz.gay) dan tambahkan ringkasan read-only ke myaccount.vz.gay.
+Migrasi proyek vzcodeplace (Worker di Cloudflare Dashboard: vzcodeplace — ubah juga `name = "vzcodeplace"` di wrangler.toml agar sinkron; D1: vz_codeplace_db, tabel: codeplace_submissions dengan contact_email, React 19 + Vite, domain: codeplace.vz.gay) dari @auth0/auth0-react ke Akun VZ (accounts.vz.gay) dan tambahkan ringkasan read-only ke myaccount.vz.gay.
 
 TUGAS WAJIB:
 1. Hapus @auth0/auth0-react dan ganti dengan OIDC PKCE (S256) menuju https://accounts.vz.gay.

@@ -1,8 +1,8 @@
 # Prompt Migrasi — `vzapp` (VZ App & Play Hub)
 
 - **Repo:** `github.com/nabhan-rp/vzapp`
-- **Cloudflare Worker:** `vz-app-play-hub`
-- **Stack:** React 19 + Vite
+- **Nama di Cloudflare Dashboard:** `vzapp` (`vzapp.pages.dev` / Worker `vzapp`; di repo `wrangler.toml` lama tertulis `name = "vz-app-play-hub"`)
+- **Stack:** React 19 + Vite + `src/worker.ts` & Pages Functions (`functions/*`)
 - **Domain:** `app.vz.gay`, `play.vz.gay`
 
 ---
@@ -10,15 +10,18 @@
 ## Prompt Siap Copy-Paste (Google AI Studio / Antigravity IDE / Copilot)
 
 ```text
-Migrasi proyek vzapp (Worker: vz-app-play-hub, domain: app.vz.gay & play.vz.gay, React 19 + Vite) dari @auth0/auth0-react ke OIDC PKCE Akun VZ (accounts.vz.gay) dan sediakan ringkasan read-only ke myaccount.vz.gay.
+Migrasi proyek vzapp (nama aplikasi di Cloudflare Dashboard: vzapp, domain: app.vz.gay & play.vz.gay, React 19 + Vite) dari @auth0/auth0-react ke OIDC PKCE Akun VZ (accounts.vz.gay) dan sediakan ringkasan read-only ke myaccount.vz.gay.
 
 TUGAS WAJIB:
+0. Samakan nama di wrangler.toml:
+   - Ubah `name = "vz-app-play-hub"` menjadi `name = "vzapp"` di wrangler.toml agar 100% sinkron dengan nama aplikasi `vzapp` di Cloudflare Dashboard.
+
 1. Hapus @auth0/auth0-react dan ganti dengan OIDC PKCE (S256) menuju https://accounts.vz.gay untuk app.vz.gay dan play.vz.gay.
-   - Validasi token di Worker via JWKS https://accounts.vz.gay/.well-known/jwks.json atau Service Binding VZACCOUNTS.
+   - Validasi token di backend (`src/worker.ts` dan `functions/*`) via JWKS https://accounts.vz.gay/.well-known/jwks.json atau Service Binding VZACCOUNTS.
    - Pertahankan aplikasi terpasang/favorit dan ulasan lama user via dual-identity lookup (vzSub, legacyAuth0Sub, primaryEmail, vzMail).
 
-2. Tambah Endpoint Internal Read-Only untuk Service Binding dari vzdashboard (myaccount.vz.gay):
-   - Route: GET /internal/v1/user-summary?serviceId=<app|play>&domain=<domain>
+2. Tambah Endpoint Internal Read-Only untuk myaccount.vz.gay:
+   - Route: GET /internal/v1/user-summary?serviceId=<app|play>&domain=<domain> (sediakan di `src/worker.ts` sekaligus di Pages Function `functions/internal/v1/user-summary.ts` agar tetap jalan baik saat dideploy sebagai Cloudflare Pages `vzapp.pages.dev` maupun Cloudflare Worker `vzapp`).
    - Verifikasi header X-VZ-Internal-Secret secara constant-time terhadap env.INTERNAL_RPC_SECRET.
    - Baca header X-VZ-User-Sub, X-VZ-Legacy-Sub, X-VZ-User-Email, X-VZ-Mail serta query param serviceId ("app" atau "play").
    - Jalankan query STRICTLY READ-ONLY (SELECT berparameter WHERE milik user; nol mutasi):

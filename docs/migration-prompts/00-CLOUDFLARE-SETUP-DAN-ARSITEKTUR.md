@@ -22,7 +22,7 @@ Dokumen ini adalah panduan pusat untuk menjalankan portal **`myaccount.vz.gay` (
      - `VZBUILDER` (`vzbuilder`) → `builder` (`builder.vz.gay`), `go-blog` (`go-blog.vz.gay`), `business` (`business.vz.gay`)
      - `VZLIBRARY` (`vzlibrary`) → `library`, `books`, `comic`, `manga`, `science-knowledge` (`library/books/comic/manga/science.vz.gay`)
      - `VZFITHEALTH` (`vzfithealth`) → `fit` (`fit.vz.gay`), `health` (`health.vz.gay`)
-     - `VZAPP` (`vz-app-play-hub`) → `app` (`app.vz.gay`), `play` (`play.vz.gay`)
+     - `VZAPP` (`vzapp`) → `app` (`app.vz.gay`), `play` (`play.vz.gay`)
    - **Metode Utama (Direkomendasikan): Cloudflare Workers Service Binding (`GET /internal/v1/user-summary?serviceId=<id>&domain=<domain>`)**
      - Komunikasi langsung antar-Worker Cloudflare (`zero public egress`, latensi < 5ms).
      - Diamankan dengan header `X-VZ-Internal-Secret` (`INTERNAL_RPC_SECRET`) + validasi identitas user (`X-VZ-User-Sub`, `X-VZ-Legacy-Sub`, `X-VZ-User-Email`, `X-VZ-Mail`).
@@ -115,18 +115,20 @@ Di `/wrangler.toml`, binding **`VZACCOUNTS` (`vzaccounts`)** sudah aktif secara 
 | `VZFITHEALTH` | `vzfithealth` | `fit` (`fit.vz.gay`), `health` (`health.vz.gay`) |
 | `VZTOUR` | `vztour` | `tour` (`tour.vz.gay`) |
 | `VZGAMES` | `vzgames` | `games` (`games.vz.gay`) |
-| `VZAPP` | `vz-app-play-hub` | `app` (`app.vz.gay`), `play` (`play.vz.gay`) |
+| `VZAPP` | `vzapp` *(Pages `vzapp.pages.dev` / Worker `vzapp`)* | `app` (`app.vz.gay`), `play` (`play.vz.gay`) |
 | `VZMENFESS` | `vzmenfess` | `menfess` (`menfess.vz.gay`) |
 | `VZFORUM` | `vzforum` | `forum` (`forum.vz.gay`) |
-| `VZADS` | `vzads` | `ads` (`ads.vz.gay`) |
-| `VZCODEPLACE` | `vz-codeplace` | `codeplace` (`codeplace.vz.gay`) |
+| `VZADS` | `vzads` *(Pages `vzads.pages.dev` / Worker `vzads`)* | `ads` (`ads.vz.gay`) |
+| `VZCODEPLACE` | `vzcodeplace` | `codeplace` (`codeplace.vz.gay`) |
 | `VZSUPPORT` | `vzsupport` | `support` (`support.vz.gay`) |
 | `VZNURDB` | `nurdb` | `nurdb` (`nurdb.vz.gay`) |
 | `VZPROFILE` | `vzprofile` | `profile` (`profile.vz.gay`) |
 | `VZPAY` | `vzpay` | `pay` (`pay.vz.gay`), `unify` (`unify.vz.gay`) |
 | `VZPLATFORM` | `vzplatform` | `platform` (`platform.vz.gay`), `dev` (`dev.vz.gay`) |
 
-*(Catatan: `ai.vz.gay` / `vzai-landingpage` berjalan di **Cloudflare Pages** sebagai landing page publik statis tanpa Workers Service Binding; `blog.vz.gay` / `microfeed` dan `search.vz.gay` / `search-engine` berstatus **Akses Publik** tanpa data akun per-pengguna; `wonderplace.vz.gay` berjalan di hosting eksternal non-Cloudflare; 6 aplikasi showcase berstatus **Showcase & Mitra**.)*
+> **Catatan Penting dari Cloudflare Dashboard Anda (`Workers & Pages`):**
+> 1. **Nama `service` pada `[[services]]` wajib persis sama dengan nama di Cloudflare Dashboard** (contoh: `vzcodeplace` dan `vzapp`, bukan `vz-codeplace` atau `vz-app-play-hub` yang tertulis di `wrangler.toml` lama repo tersebut).
+> 2. **Cloudflare Pages (`*.pages.dev`) vs. Cloudflare Workers:** Di daftar Cloudflare Dashboard Anda, `vz-gay` (`vz-gay.pages.dev`), `vzfiles` (`vzfiles.pages.dev`), `searchgay` (`searchgay.pages.dev`), `vzads` (`vzads.pages.dev`), dan `vzapp` (`vzapp.pages.dev`) saat ini berjenis **Cloudflare Pages**. Karena Cloudflare tidak mengizinkan `[[services]]` Service Binding dari Worker menuju proyek Pages (`*.pages.dev`), untuk `vzfiles`, `vzads`, dan `vzapp` yang tetap berada di Cloudflare Pages Anda cukup mengaktifkan **Direct Read-Only D1 Binding (`SVC_*_DB`)** di bagian 6 `/wrangler.toml` (atau jika suatu saat dipindahkan menjadi Cloudflare Worker, barulah uncomment `[[services]]`).
 
 ---
 
@@ -135,7 +137,7 @@ Di `/wrangler.toml`, binding **`VZACCOUNTS` (`vzaccounts`)** sudah aktif secara 
 Setiap Worker layanan VZ cukup menambahkan satu endpoint internal ini agar langsung tampil hidup dengan angka aktivitas personal di `myaccount.vz.gay`:
 
 - **Query Parameters dari `vzdashboard`:**
-  - `serviceId`: ID kartu spesifik di katalog 64 layanan (misalnya `mail` vs `links` untuk `vzmail`; `builder` vs `go-blog` vs `business` untuk `vzbuilder`; `library` vs `books` vs `comic` vs `manga` vs `science-knowledge` untuk `vzlibrary`; `fit` vs `health` untuk `vzfithealth`; `app` vs `play` untuk `vz-app-play-hub`).
+  - `serviceId`: ID kartu spesifik di katalog 64 layanan (misalnya `mail` vs `links` untuk `vzmail`; `builder` vs `go-blog` vs `business` untuk `vzbuilder`; `library` vs `books` vs `comic` vs `manga` vs `science-knowledge` untuk `vzlibrary`; `fit` vs `health` untuk `vzfithealth`; `app` vs `play` untuk `vzapp`).
   - `domain`: domain kartu yang sedang diminta (mis. `books.vz.gay`, `links.vz.gay`).
 - **Request Headers dari `vzdashboard`:**
   - `X-VZ-Internal-Secret`: cocok dengan `env.INTERNAL_RPC_SECRET` (bandingkan secara constant-time)
