@@ -19,15 +19,27 @@ import {
   VZ_ECOSYSTEM_SERVICES,
 } from './dashboardCore.ts';
 
-test('public profile slug validation enforces format and blocks reserved handles', () => {
+test('public profile slug validation enforces format and blocks reserved & anti-abuse handles', () => {
   assert.equal(validatePublicSlug('nadia.putri').valid, true);
   assert.equal(validatePublicSlug('@Nadia_Putri-99').normalized, 'nadia_putri-99');
   assert.equal(validatePublicSlug('ab').reason, 'TOO_SHORT');
   assert.equal(validatePublicSlug('-nadia').reason, 'EDGE_SEPARATOR');
   assert.equal(validatePublicSlug('nadia..putri').reason, 'CONSECUTIVE_SEPARATOR');
-  assert.equal(validatePublicSlug('admin').reason, 'RESERVED');
-  assert.equal(validatePublicSlug('pay').reason, 'RESERVED');
-  assert.equal(validatePublicSlug('myaccount').reason, 'RESERVED');
+  for (const slug of [
+    'admin',
+    'pay',
+    'myaccount',
+    'bca.resmi',
+    'jokowi_id',
+    'kemenkeu',
+    'slotgacor88',
+    'nabhan.rp',
+    'vz.official',
+    '123456',
+    'wisatamasalalu',
+  ]) {
+    assert.equal(validatePublicSlug(slug).reason, 'RESERVED', `${slug} must be RESERVED`);
+  }
 });
 
 test('public profile slug tombstone policy blocks hijacking active and retired slugs', () => {

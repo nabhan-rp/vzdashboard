@@ -20,16 +20,45 @@ import {
   verifyTotpCode,
 } from './authCore';
 
-test('username validation enforces rules and blocks vzmail reserved handles', () => {
-  assert.equal(validateUsername('nabhan.rp').valid, true);
-  assert.equal(validateUsername('nabhan.rp').vzMail, 'nabhan.rp@imy.li');
+test('username validation enforces rules and blocks vzaccounts reserved & anti-abuse handles', () => {
+  assert.equal(validateUsername('nadia.putri').valid, true);
+  assert.equal(validateUsername('nadia.putri').vzMail, 'nadia.putri@imy.li');
 
-  // Reserved handles synchronized with vzmail & vzmenfess
-  assert.equal(validateUsername('admin').valid, false);
-  assert.equal(validateUsername('admin').reason, 'RESERVED');
-  assert.equal(validateUsername('postmaster').valid, false);
-  assert.equal(validateUsername('vz_mail').reason, 'RESERVED');
-  assert.equal(validateUsername('support').reason, 'RESERVED');
+  // Infrastructure, DNS, RFC email, and admin/auth terms
+  for (const handle of ['admin', 'postmaster', 'support', 'cname', 'dmarc', 'ns1', 'www2', 'api-internal', 'my.admin']) {
+    const res = validateUsername(handle);
+    assert.equal(res.valid, false, `${handle} must be rejected`);
+    assert.equal(res.reason, 'RESERVED', `${handle} must fail with RESERVED`);
+  }
+  assert.equal(validateUsername('xn--phish').valid, false);
+
+  // VZ ecosystem & founder handles (including punctuation variants)
+  for (const handle of ['vz.official', 'vz_mail', 'wisatamasalalu', 'nabhan.rp', 'nabhan_rafli']) {
+    assert.equal(validateUsername(handle).reason, 'RESERVED', `${handle} must be RESERVED`);
+  }
+
+  // Government/BUMN, public figures, banks/fintech/brands, illegal/gambling/phishing/numeric-only
+  for (const handle of [
+    'kemenkeu',
+    'polri.id',
+    'bpjs_resmi',
+    'dpr-ri',
+    'jokowi_id',
+    'prabowo.official',
+    'soekarno',
+    'bca.resmi',
+    'brimo_id',
+    'dana-pay',
+    'google.support',
+    'whatsapp_id',
+    'slotgacor88',
+    'judol2026',
+    'login.user',
+    'verify_akun',
+    '123456',
+  ]) {
+    assert.equal(validateUsername(handle).reason, 'RESERVED', `${handle} must be RESERVED`);
+  }
 
   // Format constraints
   assert.equal(validateUsername('ab').reason, 'TOO_SHORT');
