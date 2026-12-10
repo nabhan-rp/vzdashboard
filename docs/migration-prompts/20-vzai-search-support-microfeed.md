@@ -38,29 +38,50 @@ TUGAS WAJIB:
 
 ---
 
-## C. `vzsupport` (`support.vz.gay`) — Worker `vzsupport`
+## C. `vzsupport` (`support.vz.gay`) — Worker `vzsupport` (`apps/support-worker`)
+
+> **Catatan Arsitektur (Terverifikasi dari `github.com/nabhan-rp/vzsupport`):**
+> - **Admin / Technician Console (`/admin`, `/api/tickets`, `/api/tickets/:id/close`)**: Sudah diamankan dengan **Cloudflare One / Cloudflare Access** (`requireStaffAccess` memverifikasi header `cf-access-jwt-assertion` RS256 terhadap `ACCESS_TEAM_DOMAIN = "nabhanrp.cloudflareaccess.com"` & `ACCESS_AUD`). **JANGAN diubah atau diganti!**
+> - **Portal Bantuan Publik (`/`, `/api/public/tickets`, `/api/public/tickets/status`)**: Tetap bisa diakses **tanpa login** oleh masyarakat umum (dilindungi Turnstile `0x4AAAAAAGWaOorjmzmCqhEP` + cek status dengan kode `VZ-YYYY-NNNNNN` & email).
+> - **Login Akun VZ Bersifat Opsional (ala Google Support)**: Pengunjung umum tetap bisa membuat/mengecek tiket tanpa login, namun pengguna yang memilih masuk dengan **Akun VZ (`accounts.vz.gay`)** otomatis terisi nama & emailnya, tiketnya ditandai sebagai **Pengguna Akun VZ Terverifikasi** (dibedakan dari pengunjung publik/umum di konsol `/admin`), dan daftar tiket miliknya langsung tampil di `support.vz.gay` maupun di ringkasan `myaccount.vz.gay`.
 
 ```text
-Migrasi proyek vzsupport (Worker: vzsupport, domain: support.vz.gay) ke Akun VZ (accounts.vz.gay) dan sediakan ringkasan tiket bantuan read-only untuk myaccount.vz.gay.
+Integrasikan proyek vzsupport (Worker: vzsupport, config: apps/support-worker/wrangler.jsonc, kode: apps/support-worker/src/index.js, D1: SUPPORT_DB / vz_support_db, domain: support.vz.gay) dengan login Akun VZ opsional (ala Google Support: membedakan pengunjung publik/umum vs pengguna Akun VZ) serta endpoint ringkasan read-only ke myaccount.vz.gay.
 
 TUGAS WAJIB:
-1. Ganti autentikasi lama dengan OIDC PKCE (S256) menuju https://accounts.vz.gay dan gunakan dual-identity lookup (vzSub, legacyAuth0Sub, primaryEmail, vzMail) agar tiket bantuan lama user tetap terlihat.
-2. Tambah endpoint read-only GET /internal/v1/user-summary (verifikasi constant-time header X-VZ-Internal-Secret terhadap env.INTERNAL_RPC_SECRET):
-   - Baca header X-VZ-User-Sub, X-VZ-Legacy-Sub, X-VZ-User-Email, X-VZ-Mail.
-   - Jalankan query strictly read-only (SELECT berparameter WHERE milik user; nol mutasi) untuk menghitung jumlah tiket aktif & tiket selesai milik user.
+1. PERTAHANKAN 100% Cloudflare One / Cloudflare Access untuk Admin:
+   - JANGAN mengubah atau menghapus `requireStaffAccess(request, env)` (`cf-access-jwt-assertion`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`) pada route `/admin`, `GET/POST /api/tickets`, dan `POST /api/tickets/:id/close`.
+   - Pertahankan juga alur publik tanpa login pada `POST /api/public/tickets` (Turnstile) dan `GET /api/public/tickets/status` (`VZ-YYYY-NNNNNN` + email).
+
+2. Tambahkan Login Akun VZ Opsional untuk Pelapor (Membedakan Publik/Umum vs Pengguna Akun VZ):
+   - Tambahkan kolom opsional pada `apps/support-worker/schema.sql` (beserta migrasi aman):
+     * `reporter_type TEXT NOT NULL DEFAULT 'public' CHECK (reporter_type IN ('public', 'vz_account'))`
+     * `vz_user_sub TEXT DEFAULT NULL`
+     * `vz_username TEXT DEFAULT NULL`
+   - Di halaman `customerPortalPage()` (`/`), sediakan tombol opsional "Masuk dengan Akun VZ" (OIDC PKCE S256 ke `https://accounts.vz.gay`):
+     * Jika tidak login: pengunjung tetap bisa mengirim tiket sebagai **Publik / Umum** (`reporter_type = 'public'`).
+     * Jika login dengan Akun VZ: isi otomatis nama & email pelapor, tandai tiket baru sebagai **Pengguna Akun VZ** (`reporter_type = 'vz_account'`, simpan `vz_user_sub` & `vz_username` setelah token diverifikasi), dan tampilkan daftar tiket milik akun tersebut secara langsung.
+   - Di halaman `/admin` (`technicianPage()`), tampilkan badge pembeda pada kartu tiket: `VZ ACCOUNT (@username)` vs `PUBLIC / UMUM` agar teknisi langsung tahu apakah pemohon adalah pengguna Akun VZ atau publik umum.
+
+3. Tambah Endpoint Internal Read-Only untuk Service Binding dari vzdashboard (myaccount.vz.gay):
+   - Route: `GET /internal/v1/user-summary?serviceId=support&domain=support.vz.gay` di `apps/support-worker/src/index.js`
+   - Verifikasi header `X-VZ-Internal-Secret` secara constant-time terhadap `env.INTERNAL_RPC_SECRET` (tolak 401 jika tidak cocok).
+   - Baca header `X-VZ-User-Sub`, `X-VZ-Legacy-Sub`, `X-VZ-User-Email`, `X-VZ-Mail`.
+   - Jalankan query D1 STRICTLY READ-ONLY ke `env.SUPPORT_DB` (SELECT berparameter WHERE `vz_user_sub = ?1 OR lower(reporter_email) IN (lower(?2), lower(?3))` — nol mutasi) untuk menghitung jumlah tiket `open` dan `closed` milik user tersebut.
    - Kembalikan JSON:
      {
-       "serviceId": "vzsupport",
-       "status": "active",
-       "headline": "<contoh: 1 tiket bantuan terbuka>",
-       "itemCount": <jumlah tiket>,
-       "lastActivityAt": "<ISO timestamp atau null>",
+       "serviceId": "support",
+       "hasActivity": <true jika total tiket > 0, false jika 0>,
+       "summaryId": "<contoh: 1 tiket bantuan terbuka · 2 selesai, atau Belum ada tiket bantuan aktif>",
+       "summaryEn": "<example: 1 open support ticket · 2 closed, or No active support tickets>",
        "highlights": [
-         { "label": "Tiket terbuka", "value": "<angka>" },
-         { "label": "Tiket selesai", "value": "<angka>" }
-       ]
+         { "labelId": "Tiket terbuka", "labelEn": "Open tickets", "value": "<angka>" },
+         { "labelId": "Tiket selesai", "labelEn": "Closed tickets", "value": "<angka>" }
+       ],
+       "lastActivityAt": "<ISO timestamp tiket terbaru atau null>"
      }
-3. Arahkan tombol "Kembali ke Akun VZ" di support.vz.gay ke https://myaccount.vz.gay tanpa jargon teknis di UI publik.
+
+4. Tambahkan tautan ke `https://myaccount.vz.gay` dan `https://vz.gay` di header/footer `customerPortalPage()` tanpa menampilkan jargon teknis server di antarmuka publik.
 ```
 
 ---
