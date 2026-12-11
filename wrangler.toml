@@ -60,7 +60,7 @@ VZ_SUPPORT_URL = "https://support.vz.gay"
 [[d1_databases]]
 binding = "DASHBOARD_DB"
 database_name = "vzdashboard-db"
-database_id = "REPLACE_WITH_DASHBOARD_D1_ID"
+database_id = "9f2f2d2b-c843-49f0-b9c9-657a17424b52"
 
 # ==============================================================================
 # 1b. Dedicated Billing Profile Cloudflare D1 Database (`vzpay-billing-db`)
@@ -76,7 +76,7 @@ database_id = "REPLACE_WITH_DASHBOARD_D1_ID"
 [[d1_databases]]
 binding = "BILLING_DB"
 database_name = "vzpay-billing-db"
-database_id = "REPLACE_WITH_BILLING_D1_ID"
+database_id = "162221a4-7379-4f6d-bb58-d6d69fc75157"
 
 # ==============================================================================
 # 2. Cloudflare KV Namespace for OIDC PKCE state, dashboard sessions, rate limits
@@ -84,7 +84,7 @@ database_id = "REPLACE_WITH_BILLING_D1_ID"
 # ==============================================================================
 [[kv_namespaces]]
 binding = "DASHBOARD_KV"
-id = "REPLACE_WITH_DASHBOARD_KV_ID"
+id = "Rdad180ca32d64a8f891517012f9d602f"
 
 # ==============================================================================
 # 3. Cloudflare R2 Bucket for user profile avatars (shared with profile.vz.gay)
@@ -108,9 +108,9 @@ service = "vzaccounts"
 # dideploy sebagai Worker `vzmail`. Sebelum di-uncomment, `vzdashboard` tetap
 # berjalan normal (menampilkan status reservasi/aktivasi `@imy.li` dari
 # `vzaccounts` tanpa gagal deploy).
-# [[services]]
-# binding = "VZMAIL"
-# service = "vzmail"
+ [[services]]
+ binding = "VZMAIL"
+ service = "vzmail"
 
 # ==============================================================================
 # 5. Ecosystem Cross-Worker Service Bindings (uncomment as each Worker exposes
