@@ -84,7 +84,7 @@ database_id = "162221a4-7379-4f6d-bb58-d6d69fc75157"
 # ==============================================================================
 [[kv_namespaces]]
 binding = "DASHBOARD_KV"
-id = "Rdad180ca32d64a8f891517012f9d602f"
+id = "dad180ca32d64a8f891517012f9d602f"
 
 # ==============================================================================
 # 3. Cloudflare R2 Bucket for user profile avatars (shared with profile.vz.gay)
