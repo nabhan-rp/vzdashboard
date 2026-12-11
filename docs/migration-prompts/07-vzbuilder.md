@@ -2,7 +2,7 @@
 
 - **Repo:** `github.com/nabhan-rp/vzbuilder`
 - **Cloudflare Worker:** `vzbuilder`
-- **Stack:** Next.js 15 (`@opennextjs/cloudflare`) + D1 (`sites`, `media_assets`, `blog_posts`, `marketplace_products`)
+- **Stack:** Next.js 15 (`@opennextjs/cloudflare`) + 6 D1 Databases (`BUILDER_DB`/`vzbuilder-db`, `BUILDER_STUDIO_DB`/`vzbuilder-studio-db`, `BUILDER_BLOG_DB`/`vzbuilder-blog-db`, `BUILDER_BUSINESS_DB`/`vzbuilder-business-db`, `BUILDER_MEDIA_DB`/`vzbuilder-media-db`, `BUILDER_MODERATION_DB`/`vzbuilder-moderation-db`)
 - **Domain:** `builder.vz.gay`, `business.vz.gay`, `go-blog.vz.gay`
 
 ---

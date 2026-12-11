@@ -67,18 +67,25 @@ export interface EcosystemAggregatorEnv {
   VZSUPPORT?: CfFetcher;
   VZNURDB?: CfFetcher;
   // Optional Direct Read-Only D1 Bindings for immediate legacy Auth0 compatibility
-  SVC_MAIL_DB?: CfD1Database;
+  // Note: VZ Mail (`mail.vz.gay`) uses ephemeral KV (`MAIL_TRANSIT_KV`), NOT D1.
+  // Only VZ Links (`links.vz.gay` / `imy.li`) uses D1 (`vzlinks-db`).
+  SVC_LINKS_DB?: CfD1Database;
   SVC_DESK_DB?: CfD1Database;
+  SVC_DATA_DB?: CfD1Database;
   SVC_FILES_DB?: CfD1Database;
   SVC_CONVERT_DB?: CfD1Database;
   SVC_BUILDER_DB?: CfD1Database;
+  SVC_BUILDER_BLOG_DB?: CfD1Database;
+  SVC_BUILDER_BUSINESS_DB?: CfD1Database;
   SVC_LIBRARY_DB?: CfD1Database;
   SVC_GAMES_DB?: CfD1Database;
   SVC_GREEN_DB?: CfD1Database;
   SVC_MENFESS_DB?: CfD1Database;
   SVC_ADS_DB?: CfD1Database;
   SVC_CODEPLACE_DB?: CfD1Database;
+  SVC_SUPPORT_DB?: CfD1Database;
   SVC_FORUM_DB?: CfD1Database;
+  SVC_JOURNAL_DB?: CfD1Database;
 }
 
 export interface UserIdentityContext {
@@ -206,14 +213,9 @@ async function queryDirectReadOnlyD1(
   const email0 = emails[0] || identity.primaryEmail;
   const email1 = emails[1] || email0;
 
-  // ── Multi-subdomain Worker: vzmail (`mail` + `links`) ──────────────────────
-  if (serviceId === 'mail' && env.SVC_MAIL_DB) {
-    const blocked = await safeReadOnlyFirst<{ total: number }>(
-      env.SVC_MAIL_DB,
-      `SELECT COUNT(*) AS total FROM mail_blocklist WHERE owner_sub IN (?, ?) OR LOWER(owner_email) IN (?, ?)`,
-      [sub0, sub1, email0, email1]
-    );
-    const blockCount = Number(blocked?.total || 0);
+  // ── Multi-subdomain Worker: vzmail (`mail` = ephemeral KV, `links` = vzlinks-db) ─
+  if (serviceId === 'mail') {
+    // VZ Mail uses ephemeral KV (`MAIL_TRANSIT_KV`) + R2 (`vzlinks-media`), zero D1 DB.
     return {
       connected: true,
       hasActivity: true,
@@ -221,20 +223,19 @@ async function queryDirectReadOnlyD1(
       summaryEn: `Active inbox: ${identity.vzMail}`,
       highlights: [
         { labelId: 'Alamat surat', labelEn: 'Mailbox', value: identity.vzMail },
-        { labelId: 'Filter blokir', labelEn: 'Blocked senders', value: String(blockCount) },
       ],
       lastActivityAt: null,
     };
   }
 
-  if (serviceId === 'links' && env.SVC_MAIL_DB) {
+  if (serviceId === 'links' && env.SVC_LINKS_DB) {
     const bio = await safeReadOnlyFirst<{ total: number }>(
-      env.SVC_MAIL_DB,
+      env.SVC_LINKS_DB,
       `SELECT COUNT(*) AS total FROM bio_pages WHERE owner_sub IN (?, ?) OR LOWER(owner_email) IN (?, ?)`,
       [sub0, sub1, email0, email1]
     );
     const shorts = await safeReadOnlyFirst<{ total: number }>(
-      env.SVC_MAIL_DB,
+      env.SVC_LINKS_DB,
       `SELECT COUNT(*) AS total FROM shortlinks WHERE owner_sub IN (?, ?) OR LOWER(owner_email) IN (?, ?)`,
       [sub0, sub1, email0, email1]
     );
@@ -297,9 +298,10 @@ async function queryDirectReadOnlyD1(
     };
   }
 
-  if (serviceId === 'go-blog' && env.SVC_BUILDER_DB) {
+  const blogDb = env.SVC_BUILDER_BLOG_DB || env.SVC_BUILDER_DB;
+  if (serviceId === 'go-blog' && blogDb) {
     const posts = await safeReadOnlyFirst<{ total: number }>(
-      env.SVC_BUILDER_DB,
+      blogDb,
       `SELECT COUNT(*) AS total FROM blog_posts WHERE LOWER(owner_email) IN (?, ?)`,
       [email0, email1]
     );
@@ -314,9 +316,10 @@ async function queryDirectReadOnlyD1(
     };
   }
 
-  if (serviceId === 'business' && env.SVC_BUILDER_DB) {
+  const businessDb = env.SVC_BUILDER_BUSINESS_DB || env.SVC_BUILDER_DB;
+  if (serviceId === 'business' && businessDb) {
     const prods = await safeReadOnlyFirst<{ total: number }>(
-      env.SVC_BUILDER_DB,
+      businessDb,
       `SELECT COUNT(*) AS total FROM marketplace_products WHERE LOWER(owner_email) IN (?, ?)`,
       [email0, email1]
     );

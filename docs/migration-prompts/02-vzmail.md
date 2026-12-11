@@ -2,7 +2,7 @@
 
 - **Repo:** `github.com/nabhan-rp/vzmail`
 - **Cloudflare Worker:** `vzmail`
-- **Stack:** React 19 + Vite + `cloudflare/worker-mail-links.ts` + D1 (`bio_profiles`, `bio_pages`, `bio_links`, `shortlinks`, `retired_shortlink_slugs`, `mail_blocklist`)
+- **Stack:** React 19 + Vite + `cloudflare/worker-mail-links.ts` + KV (`MAIL_TRANSIT_KV` ephemeral tanpa D1 untuk VZ Mail; `LINKS_KV`) + D1 (`LINKS_DB` / `vzlinks-db` khusus VZ Links: `bio_profiles`, `bio_pages`, `bio_links`, `shortlinks`, `retired_shortlink_slugs`) + R2 (`vzlinks-media`)
 - **Domain:** `mail.vz.gay`, `links.vz.gay`, `imy.li`, `*.imy.li`
 
 ---
@@ -32,9 +32,9 @@ TUGAS WAJIB:
    - Route: GET /internal/v1/user-summary?serviceId=<mail|links>&domain=<domain>
    - Verifikasi header X-VZ-Internal-Secret terhadap env.INTERNAL_RPC_SECRET (constant-time, tolak 401 jika tidak valid).
    - Baca header X-VZ-User-Sub, X-VZ-Legacy-Sub, X-VZ-User-Email, X-VZ-Mail serta query param serviceId ("mail" atau "links").
-   - Jalankan query D1 STRICTLY READ-ONLY (SELECT berparameter WHERE milik user; dilarang keras menulis/mengubah data):
-     * Jika serviceId === "links": hitung shortlinks aktif (tabel shortlinks) dan halaman/tautan bio aktif (tabel bio_pages / bio_links), lalu kembalikan ringkasan khusus VZ Links (links.vz.gay / imy.li).
-     * Jika serviceId === "mail" (atau default): ambil alamat @imy.li aktif serta status filter/blocklist (mail_blocklist), lalu kembalikan ringkasan khusus VZ Mail (mail.vz.gay).
+   - Jalankan pembacaan STRICTLY READ-ONLY (nol mutasi data):
+     * Jika serviceId === "links": jalankan query D1 SELECT berparameter di `LINKS_DB` (`vzlinks-db`) untuk menghitung shortlinks aktif (`shortlinks`) dan halaman/tautan bio aktif (`bio_pages` / `bio_links`), lalu kembalikan ringkasan khusus VZ Links (`links.vz.gay` / `imy.li`).
+     * Jika serviceId === "mail" (atau default): VZ Mail tidak memakai D1 (hanya ephemeral transit buffer `MAIL_TRANSIT_KV` + R2 `mail-ephemeral/*`), jadi kembalikan alamat `@imy.li` aktif dan status kotak masuk/relay secara read-only tanpa query D1 mail.
    - Kembalikan JSON:
      {
        "serviceId": "<mail atau links>",

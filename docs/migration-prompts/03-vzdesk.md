@@ -2,7 +2,7 @@
 
 - **Repo:** `github.com/nabhan-rp/vzdesk`
 - **Cloudflare Worker:** `vzdesk`
-- **Stack:** React 19 + Vite + PWA + D1 (`documents`, `document_acl_emails`, `document_publications`, `form_responses`)
+- **Stack:** React 19 + Vite + PWA + 25 D1 Databases (`DESK_DB`/`vz_desk_db`, `DB_DOCS`/`vz_docs_db`, `DB_SHEETS`/`vz_sheets_db`, `DB_PRESENTATIONS`/`vz_presentations_db`, `DB_FORMS`/`vz_forms_db`, `DB_DIARY`/`vz_diary_db`, `DB_PRESS`/`vz_press_db`, `DB_FLOWCHARTS`/`vz_flowcharts_db`, `DB_DRAW`/`vz_draw_db`, `DB_CRAFT`/`vz_craft_db`, `DB_DESIGN`/`vz_design_db`, `DB_MOTION`/`vz_motion_db`, `DB_MATH`/`vz_math_db`, `DB_EKONOMETRICS`/`vz_ekonometrics_db`, `DB_METRICS`/`vz_metrics_db`, `DB_CHAT`/`vz_chat_db`, `DB_GROUPS`/`vz_groups_db`, `DB_CONTACTS`/`vz_contacts_db`, `DB_CITE`/`vz_cite_db`, `DB_PUB`/`vz_pub_db`, `DB_ANF`/`vz_anf_db`, `DB_DATA`/`vz_data_db`, `LINKS_DB`/`vzlinks-db`, `FILES_DB`/`vzfiles_db`, `DB_AI`/`vzdesk_ai_db`)
 - **Domain:** `desk.vz.gay`, `docs/sheets/presentations/forms/diary/press/flowcharts/data/cite/anf/view/pub.vz.gay`
 
 ---

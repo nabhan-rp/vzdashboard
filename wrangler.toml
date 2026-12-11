@@ -127,86 +127,86 @@ service = "vzaccounts"
 #          landing page + waitlist, not a Worker) and has no Service Binding.
 #    Note: `blog.vz.gay` (microfeed) & `search.vz.gay` are public-access services.
 # ==============================================================================
-# [[services]]
-# binding = "VZDESK"
-# service = "vzdesk"
-#
-# [[services]]
-# binding = "VZRTC"
-# service = "vzrtc"
-#
-# [[services]]
-# binding = "VZFILES"
-# service = "vzfiles"
-#
-# [[services]]
-# binding = "VZCONVERT"
-# service = "vzconvert"
-#
-# [[services]]
-# binding = "VZBUILDER"
-# service = "vzbuilder"
-#
-# [[services]]
-# binding = "VZLIBRARY"
-# service = "vzlibrary"
-#
+ [[services]]
+ binding = "VZDESK"
+ service = "vzdesk"
+
+ [[services]]
+ binding = "VZRTC"
+ service = "vzrtc"
+
+ [[services]]
+ binding = "VZFILES"
+ service = "vzfiles"
+
+ [[services]]
+ binding = "VZCONVERT"
+ service = "vzconvert"
+
+ [[services]]
+ binding = "VZBUILDER"
+ service = "vzbuilder"
+
+ [[services]]
+ binding = "VZLIBRARY"
+ service = "vzlibrary"
+
 # [[services]]
 # binding = "VZJOURNAL"
 # service = "vzjournal"
-#
-# [[services]]
-# binding = "VZCULTURE"
-# service = "vzculture"
-#
-# [[services]]
-# binding = "VZGREEN"
-# service = "vzgreen"
-#
-# [[services]]
-# binding = "VZMENFESS"
-# service = "vzmenfess"
-#
+
+ [[services]]
+ binding = "VZCULTURE"
+ service = "vzculture"
+
+ [[services]]
+ binding = "VZGREEN"
+ service = "vzgreen"
+
+ [[services]]
+ binding = "VZMENFESS"
+ service = "vzmenfess"
+
 # [[services]]
 # binding = "VZFORUM"
 # service = "vzforum"
-#
-# [[services]]
-# binding = "VZFITHEALTH"
-# service = "vzfithealth"
-#
-# [[services]]
-# binding = "VZTOUR"
-# service = "vztour"
-#
-# [[services]]
-# binding = "VZGAMES"
-# service = "vzgames"
-#
-# [[services]]
-# binding = "VZAPP"
-# service = "vzapp"
-#
-# [[services]]
-# binding = "VZADS"
-# service = "vzads"
-#
-# [[services]]
-# binding = "VZCODEPLACE"
-# service = "vzcodeplace"
-#
-# [[services]]
-# binding = "VZSUPPORT"
-# service = "vzsupport"
-#
-# [[services]]
-# binding = "VZNURDB"
-# service = "nurdb"
-#
-# [[services]]
-# binding = "VZPROFILE"
-# service = "vzprofile"
-#
+
+ [[services]]
+ binding = "VZFITHEALTH"
+ service = "vzfithealth"
+
+ [[services]]
+ binding = "VZTOUR"
+ service = "vztour"
+
+ [[services]]
+ binding = "VZGAMES"
+ service = "vzgames"
+
+ [[services]]
+ binding = "VZAPP"
+ service = "vzapp"
+
+ [[services]]
+ binding = "VZADS"
+ service = "vzads"
+
+ [[services]]
+ binding = "VZCODEPLACE"
+ service = "vzcodeplace"
+
+ [[services]]
+ binding = "VZSUPPORT"
+ service = "vzsupport"
+
+ [[services]]
+ binding = "VZNURDB"
+ service = "nurdb"
+
+ [[services]]
+ binding = "VZPROFILE"
+ service = "vzprofile"
+
 # [[services]]
 # binding = "VZPAY"
 # service = "vzpay"
@@ -217,54 +217,118 @@ service = "vzaccounts"
 
 # ==============================================================================
 # 6. Optional Direct READ-ONLY D1 Bindings (strictly SELECT + WHERE user-scoped)
-#    Enables immediate read-only activity summaries for legacy Auth0 services
-#    before their Worker migration completes. ZERO write queries are ever issued.
-#    Uncomment with the exact D1 `database_id` from your Cloudflare Dashboard.
+#    Catatan: Karena Service Bindings di Bagian 5 sudah aktif, binding D1 di
+#    bawah ini BERSIFAT OPSIONAL (fallback legacy) dan TIDAK perlu di-uncomment
+#    untuk layanan yang sudah terhubung via Service Binding — terutama Worker
+#    multi-DB (`vzdesk` 25 DB, `vzbuilder` 6 DB, `vzlibrary` 5 DB, `vzrtc` 5 DB,
+#    `vzfithealth` 2 DB, `vztour` 3 DB).
+#
+#    Ringkasan arsitektur D1 terverifikasi dari github.com/nabhan-rp:
+#      - vzmail      : VZ Mail (`mail.vz.gay`) TIDAK pakai D1 (ephemeral KV
+#                      `MAIL_TRANSIT_KV` + R2 `vzlinks-media`). Hanya VZ Links
+#                      (`links.vz.gay`/`imy.li`) yang memakai D1 `vzlinks-db`.
+#      - vzdesk      : 25 D1 terpisah (`vz_desk_db`, `vz_docs_db`, `vz_sheets_db`,
+#                      `vz_presentations_db`, `vz_forms_db`, `vz_diary_db`,
+#                      `vz_press_db`, `vz_flowcharts_db`, `vz_draw_db`,
+#                      `vz_craft_db`, `vz_design_db`, `vz_motion_db`, `vz_math_db`,
+#                      `vz_ekonometrics_db`, `vz_metrics_db`, `vz_chat_db`,
+#                      `vz_groups_db`, `vz_contacts_db`, `vz_cite_db`, `vz_pub_db`,
+#                      `vz_anf_db`, `vz_data_db`, `vzlinks-db`, `vzfiles_db`,
+#                      `vzdesk_ai_db`) -> gunakan Service Binding `VZDESK`.
+#      - vzbuilder   : 6 D1 (`vzbuilder-db`, `vzbuilder-studio-db`,
+#                      `vzbuilder-blog-db`, `vzbuilder-business-db`,
+#                      `vzbuilder-media-db`, `vzbuilder-moderation-db`).
+#      - vzlibrary   : 5 D1 (`vzlibrary-db`, `vz_books_db`, `vz_comic_db`,
+#                      `vz_manga_db`, `vz_science_db`).
+#      - vzrtc       : 5 D1 (`vz_rtc_db`, `vz_talk_db`, `vz_room_db`,
+#                      `vz_cast_db`, `vz_rtc_ai_db`).
+#      - vzfithealth : 2 D1 (`vz_fit_db`, `vz_health_db`).
+#      - vztour      : 3 D1 (`vz_tour_catalog_db`, `vz_tour_community_db`,
+#                      `vz_tour_ops_db`).
+#      - Single-DB   : `vzfiles_db`, `vz-convert-db`, `vz_games_db`, `vz_green_db`,
+#                      `vz_menfess_db`, `vz_codeplace_db`, `vz_support_db`,
+#                      `vz-forum-db`, `vzjournal-portal-db`, `vzprofile-db`,
+#                      `vz_culture_db`, `vz_ads_db`, `vz_portal_db`, `vznurdb-db`.
 # ==============================================================================
 # [[d1_databases]]
-# binding = "SVC_MAIL_DB"
-# database_name = "vz_mail_db"
-# database_id = "REPLACE_WITH_VZMAIL_D1_ID"
+# binding = "SVC_LINKS_DB"
+# database_name = "vzlinks-db"
+# database_id = "9b82b9f1-e78c-4194-a038-435892efacfe"
 #
 # [[d1_databases]]
 # binding = "SVC_DESK_DB"
 # database_name = "vz_desk_db"
-# database_id = "REPLACE_WITH_VZDESK_D1_ID"
+# database_id = "3ed8d9c9-684d-4b0d-b7f7-e377a721e565"
+#
+# [[d1_databases]]
+# binding = "SVC_DATA_DB"
+# database_name = "vz_data_db"
+# database_id = "8f99a8a9-4090-4181-b054-4aa5c875cc94"
 #
 # [[d1_databases]]
 # binding = "SVC_BUILDER_DB"
-# database_name = "vz_builder_db"
-# database_id = "REPLACE_WITH_VZBUILDER_D1_ID"
+# database_name = "vzbuilder-db"
+# database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+#
+# [[d1_databases]]
+# binding = "SVC_BUILDER_BLOG_DB"
+# database_name = "vzbuilder-blog-db"
+# database_id = "1cc9c3e8-685d-42d4-9e80-a9638bbc66ba"
+#
+# [[d1_databases]]
+# binding = "SVC_BUILDER_BUSINESS_DB"
+# database_name = "vzbuilder-business-db"
+# database_id = "70bf31d9-b450-4ffb-9ff2-2a5da350b5e3"
 #
 # [[d1_databases]]
 # binding = "SVC_LIBRARY_DB"
-# database_name = "vz_library_db"
-# database_id = "REPLACE_WITH_VZLIBRARY_D1_ID"
+# database_name = "vzlibrary-db"
+# database_id = "6f4baf5e-b3d3-4b84-bcca-578c0a04e974"
 #
 # [[d1_databases]]
 # binding = "SVC_GAMES_DB"
 # database_name = "vz_games_db"
-# database_id = "REPLACE_WITH_VZGAMES_D1_ID"
+# database_id = "c025fb9a-60bb-48d1-b37e-04577685cee9"
 #
 # [[d1_databases]]
 # binding = "SVC_MENFESS_DB"
 # database_name = "vz_menfess_db"
-# database_id = "REPLACE_WITH_VZMENFESS_D1_ID"
+# database_id = "33f9109d-0726-4ea5-84b1-beaf51ee97a2"
 #
 # [[d1_databases]]
 # binding = "SVC_FILES_DB"
 # database_name = "vzfiles_db"
-# database_id = "REPLACE_WITH_VZFILES_D1_ID"
+# database_id = "b7115ed0-e36a-46c8-aa27-0fb8f453ec54"
+#
+# [[d1_databases]]
+# binding = "SVC_CONVERT_DB"
+# database_name = "vz-convert-db"
+# database_id = "2978380d-237d-41b4-acce-b4db4dc89765"
 #
 # [[d1_databases]]
 # binding = "SVC_CODEPLACE_DB"
 # database_name = "vz_codeplace_db"
-# database_id = "REPLACE_WITH_VZCODEPLACE_D1_ID"
+# database_id = "d276bbf8-6fa6-48be-b954-b148d8cb775a"
 #
 # [[d1_databases]]
 # binding = "SVC_GREEN_DB"
 # database_name = "vz_green_db"
-# database_id = "REPLACE_WITH_VZGREEN_D1_ID"
+# database_id = "8e272582-edf8-4120-a2d4-fac0ec94339e"
+#
+# [[d1_databases]]
+# binding = "SVC_SUPPORT_DB"
+# database_name = "vz_support_db"
+# database_id = "59ad3174-7548-4004-a92c-bf71ebae2ebe"
+#
+# [[d1_databases]]
+# binding = "SVC_FORUM_DB"
+# database_name = "vz-forum-db"
+# database_id = "abfb8ef5-44fe-4438-a3db-307ad0eca53f"
+#
+# [[d1_databases]]
+# binding = "SVC_JOURNAL_DB"
+# database_name = "vzjournal-portal-db"
+# database_id = "d6fdba0a-68e6-424f-8b64-605c983f3625"
 
 # ==============================================================================
 # 7. Production Secrets (`npx wrangler secret put <KEY>`):
