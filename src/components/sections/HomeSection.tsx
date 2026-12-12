@@ -1,9 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Camera,
   ChevronRight,
   CreditCard,
-  ExternalLink,
   Globe,
   KeyRound,
   Laptop,
@@ -17,8 +16,10 @@ import {
   getEcosystemCatalogStats,
   VZ_ECOSYSTEM_SERVICES,
   type DashboardSection,
+  type VzEcosystemService,
 } from '../../lib/dashboardCore';
 import { DICTIONARY, type Locale } from '../../lib/i18n';
+import { ServiceDetailModal } from '../ServiceDetailModal';
 import { SectionCard, UserAvatar } from '../UiPrimitives';
 import { ServiceGlyph } from './ServicesHubSection';
 
@@ -31,6 +32,7 @@ interface HomeSectionProps {
 
 export function HomeSection({ user, locale, snapshots, onNavigate }: HomeSectionProps) {
   const t = DICTIONARY[locale];
+  const [selectedService, setSelectedService] = useState<VzEcosystemService | null>(null);
   const catalogStats = useMemo(() => getEcosystemCatalogStats(VZ_ECOSYSTEM_SERVICES), []);
   const activeTwoFaCount = user.enabled2faMethods.length;
   const activeDeviceCount = user.devices.length;
@@ -144,8 +146,8 @@ export function HomeSection({ user, locale, snapshots, onNavigate }: HomeSection
         title={locale === 'id' ? 'Layanan ekosistem VZ Anda' : 'Your VZ ecosystem services'}
         subtitle={
           locale === 'id'
-            ? 'Ringkasan aktivitas terbaru Anda di layanan utama VZ dalam satu tempat.'
-            : 'Your recent personal summaries across core VZ services in one place.'
+            ? 'Klik layanan untuk melihat ringkasan dan isi akun Anda secara hanya-baca sebelum membuka aplikasinya.'
+            : 'Click any service to inspect your read-only account summary and items before opening the app.'
         }
         className="overflow-hidden"
       >
@@ -153,12 +155,11 @@ export function HomeSection({ user, locale, snapshots, onNavigate }: HomeSection
           {spotlightServices.map((svc, idx) => {
             const snap = snapshotMap.get(svc.id);
             return (
-              <a
+              <button
                 key={svc.id}
-                href={svc.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`group flex items-start justify-between gap-3 px-6 py-4 transition-colors hover:bg-[#F5F8FD] dark:hover:bg-[#222834] ${
+                type="button"
+                onClick={() => setSelectedService(svc)}
+                className={`group flex w-full items-start justify-between gap-3 px-6 py-4 text-left transition-colors hover:bg-[#F5F8FD] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0B57D0] dark:hover:bg-[#222834] dark:focus-visible:outline-[#8AB4F8] ${
                   idx >= 2 ? 'sm:border-t sm:border-[#E8EAED] sm:dark:border-[#2A303B]' : ''
                 } ${idx % 2 === 1 ? 'sm:border-l sm:border-[#E8EAED] sm:dark:border-[#2A303B]' : ''}`}
               >
@@ -179,8 +180,8 @@ export function HomeSection({ user, locale, snapshots, onNavigate }: HomeSection
                     </p>
                   </div>
                 </div>
-                <ExternalLink className="mt-1 h-3.5 w-3.5 shrink-0 text-[#5F6368] opacity-60 transition-opacity group-hover:opacity-100 dark:text-[#9AA0A6]" />
-              </a>
+                <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-[#5F6368] opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100 dark:text-[#9AA0A6]" />
+              </button>
             );
           })}
         </div>
@@ -363,6 +364,13 @@ export function HomeSection({ user, locale, snapshots, onNavigate }: HomeSection
           </button>
         </SectionCard>
       </div>
+
+      <ServiceDetailModal
+        service={selectedService}
+        snapshot={selectedService ? snapshotMap.get(selectedService.id) : undefined}
+        locale={locale}
+        onClose={() => setSelectedService(null)}
+      />
     </div>
   );
 }

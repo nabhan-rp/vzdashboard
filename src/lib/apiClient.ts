@@ -124,6 +124,15 @@ export interface ServiceUserHighlight {
   value: string;
 }
 
+export interface ServiceUserItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  url?: string;
+  updatedAt?: string;
+}
+
 export interface ServiceUserSnapshot {
   serviceId: string;
   connected: boolean;
@@ -131,6 +140,7 @@ export interface ServiceUserSnapshot {
   summaryId: string;
   summaryEn: string;
   highlights: ServiceUserHighlight[];
+  items?: ServiceUserItem[];
   lastActivityAt: string | null;
 }
 
@@ -146,6 +156,13 @@ export interface DashboardSessionResponse {
   accountsUrl?: string;
   oidcClientId?: string;
   user: DashboardUser | null;
+}
+
+export interface SocialConfigResponse {
+  ok: boolean;
+  accountsUrl: string;
+  previewMode?: boolean;
+  providers: Record<string, boolean>;
 }
 
 // Keep session Bearer token strictly in JS memory (never localStorage or sessionStorage)
@@ -257,6 +274,8 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     SETUP_EXPIRED: 'Sesi pengaturan kedaluwarsa. Silakan ulangi proses pengaturan.',
     NEED_ALTERNATIVE_SIGNIN: 'Pastikan email terverifikasi atau kunci sandi aktif sebelum menonaktifkan sandi.',
     CANNOT_UNLINK_LAST_SIGNIN: 'Tidak dapat memutuskan satu-satunya metode masuk yang aktif.',
+    PROVIDER_NOT_CONFIGURED: 'Penyedia login pihak ketiga ini belum diaktifkan di accounts.vz.gay.',
+    SOCIAL_UNLINK_NOT_SUPPORTED: 'Pemutusan tautan akun pihak ketiga belum diaktifkan di layanan identitas utama.',
     CANNOT_REVOKE_CURRENT_SESSION: 'Gunakan tombol Keluar di menu profil untuk mengakhiri sesi saat ini.',
     CONFIRMATION_MISMATCH: 'Ketik nama pengguna Anda secara persis untuk mengonfirmasi.',
     DEFAULT: 'Terjadi kendala saat menyimpan perubahan. Silakan coba lagi.',
@@ -302,6 +321,8 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     SETUP_EXPIRED: 'Setup session expired. Please try again.',
     NEED_ALTERNATIVE_SIGNIN: 'Keep a verified email or passkey active before disabling password sign-in.',
     CANNOT_UNLINK_LAST_SIGNIN: 'You cannot unlink your only active sign-in method.',
+    PROVIDER_NOT_CONFIGURED: 'This third-party sign-in provider is not yet enabled on accounts.vz.gay.',
+    SOCIAL_UNLINK_NOT_SUPPORTED: 'Unlinking third-party accounts is not yet enabled on the primary identity service.',
     CANNOT_REVOKE_CURRENT_SESSION: 'Use Sign out in the profile menu to end your current session.',
     CONFIRMATION_MISMATCH: 'Type your exact username to confirm.',
     DEFAULT: 'Something went wrong while saving changes. Please try again.',

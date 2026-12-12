@@ -342,4 +342,6 @@ service = "vzprofile"
 # 7. Production Secrets (`npx wrangler secret put <KEY>`):
 #    - SESSION_SECRET
 #    - INTERNAL_RPC_SECRET (must match `vzaccounts` and sibling VZ Workers)
+#    Note: All 13 third-party OAuth client secrets stay centralized in `vzaccounts`
+#    (`accounts.vz.gay`) — do NOT duplicate OAuth secrets in `vzdashboard`.
 # ==============================================================================

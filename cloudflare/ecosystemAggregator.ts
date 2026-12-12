@@ -18,15 +18,14 @@ import {
   buildUserIdentityCandidates,
   getEcosystemCatalogStats,
   isServiceLiveAvailable,
+  normalizeServiceSummaryPayload,
   VZ_ECOSYSTEM_SERVICES,
+  type ServiceUserHighlight,
+  type ServiceUserItem,
   type ServiceWorkerGroup,
 } from '../src/lib/dashboardCore.ts';
 
-export interface ServiceUserHighlight {
-  labelId: string;
-  labelEn: string;
-  value: string;
-}
+export type { ServiceUserHighlight, ServiceUserItem };
 
 export interface ServiceUserSnapshot {
   serviceId: string;
@@ -35,6 +34,7 @@ export interface ServiceUserSnapshot {
   summaryId: string;
   summaryEn: string;
   highlights: ServiceUserHighlight[];
+  items?: ServiceUserItem[];
   lastActivityAt: string | null;
 }
 
@@ -180,23 +180,8 @@ async function fetchServiceBindingSummary(
       },
     });
     if (!resp.ok) return null;
-    const data = (await resp.json()) as {
-      ok?: boolean;
-      hasActivity?: boolean;
-      summaryId?: string;
-      summaryEn?: string;
-      highlights?: ServiceUserHighlight[];
-      lastActivityAt?: string | null;
-    };
-    if (!data || data.ok === false) return null;
-    return {
-      connected: true,
-      hasActivity: Boolean(data.hasActivity),
-      summaryId: String(data.summaryId || 'Terhubung ke Akun VZ'),
-      summaryEn: String(data.summaryEn || 'Connected to VZ Account'),
-      highlights: Array.isArray(data.highlights) ? data.highlights.slice(0, 4) : [],
-      lastActivityAt: data.lastActivityAt ? String(data.lastActivityAt) : null,
-    };
+    const data = await resp.json();
+    return normalizeServiceSummaryPayload(data);
   } catch {
     return null;
   }
@@ -227,23 +212,8 @@ async function fetchPagesHttpsSummary(
       signal: AbortSignal.timeout(2500),
     });
     if (!resp.ok) return null;
-    const data = (await resp.json()) as {
-      ok?: boolean;
-      hasActivity?: boolean;
-      summaryId?: string;
-      summaryEn?: string;
-      highlights?: ServiceUserHighlight[];
-      lastActivityAt?: string | null;
-    };
-    if (!data || data.ok === false) return null;
-    return {
-      connected: true,
-      hasActivity: Boolean(data.hasActivity),
-      summaryId: String(data.summaryId || 'Terhubung ke Akun VZ'),
-      summaryEn: String(data.summaryEn || 'Connected to VZ Account'),
-      highlights: Array.isArray(data.highlights) ? data.highlights.slice(0, 4) : [],
-      lastActivityAt: data.lastActivityAt ? String(data.lastActivityAt) : null,
-    };
+    const data = await resp.json();
+    return normalizeServiceSummaryPayload(data);
   } catch {
     return null;
   }

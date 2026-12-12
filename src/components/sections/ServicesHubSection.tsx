@@ -47,14 +47,18 @@ import {
   getEcosystemCatalogStats,
   isServiceLiveAvailable,
   VZ_ECOSYSTEM_SERVICES,
-  type ServiceAccountScope,
   type ServiceAccountScopeFilter,
   type ServiceAvailabilityFilter,
   type ServiceCategoryKey,
   type VzEcosystemService,
 } from '../../lib/dashboardCore';
 import { DICTIONARY, type Locale } from '../../lib/i18n';
-import { ModalDialog, SecondaryButton } from '../UiPrimitives';
+import {
+  getServiceAvailabilityLabel,
+  getServiceScopeLabel,
+  ServiceDetailModal,
+} from '../ServiceDetailModal';
+import { SecondaryButton } from '../UiPrimitives';
 
 interface ServicesHubSectionProps {
   locale: Locale;
@@ -151,43 +155,7 @@ export function ServiceGlyph({
   }
 }
 
-function getAvailabilityLabel(svc: VzEcosystemService, locale: Locale): string {
-  if (svc.status === 'live') {
-    return locale === 'id' ? 'Aktif' : 'Live';
-  }
-  if (svc.liveChildren && svc.liveChildren.length > 0) {
-    return locale === 'id'
-      ? `${svc.liveChildren.length} aplikasi aktif`
-      : `${svc.liveChildren.length} live app`;
-  }
-  return locale === 'id' ? 'Dalam pengembangan' : 'In development';
-}
-
-function getScopeLabel(scope: ServiceAccountScope, locale: Locale): string {
-  if (scope === 'account') {
-    return locale === 'id' ? 'Layanan Berakun' : 'Account Service';
-  }
-  if (scope === 'public') {
-    return locale === 'id' ? 'Akses Publik' : 'Public Access';
-  }
-  return locale === 'id' ? 'Showcase & Mitra' : 'Showcase & Partner';
-}
-
-function getScopeDescription(scope: ServiceAccountScope, locale: Locale): string {
-  if (scope === 'account') {
-    return locale === 'id'
-      ? 'Terhubung dengan Akun VZ Anda. Ringkasan di atas bersifat hanya-baca dan hanya menampilkan aktivitas milik akun Anda sendiri.'
-      : 'Connected to your VZ Account. The summary above is read-only and scoped strictly to your own account activity.';
-  }
-  if (scope === 'public') {
-    return locale === 'id'
-      ? 'Layanan terbuka yang dapat diakses langsung oleh siapa saja tanpa menyimpan data akun pribadi di dasbor ini.'
-      : 'Open public service accessible directly without personal account data stored in this dashboard.';
-  }
-  return locale === 'id'
-    ? 'Aplikasi showcase atau karya mitra dalam ekosistem VZ yang dapat dicoba langsung melalui tautan layanan.'
-    : 'Live showcase or partner application within the VZ ecosystem that you can open directly.';
-}
+// Service availability & scope labels are shared via ServiceDetailModal.tsx
 
 export function ServicesHubSection({
   locale,
@@ -488,8 +456,8 @@ export function ServicesHubSection({
           {filtered.map((svc) => {
             const snap = snapshotMap.get(svc.id);
             const liveAvailable = isServiceLiveAvailable(svc);
-            const availabilityText = getAvailabilityLabel(svc, locale);
-            const scopeText = getScopeLabel(svc.accountScope, locale);
+            const availabilityText = getServiceAvailabilityLabel(svc, locale);
+            const scopeText = getServiceScopeLabel(svc.accountScope, locale);
 
             const defaultSummaryText =
               svc.accountScope === 'public'
@@ -512,9 +480,13 @@ export function ServicesHubSection({
               <article
                 key={svc.id}
                 data-service-id={svc.id}
-                className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E0E2E0] bg-white dark:border-[#2E3440] dark:bg-[#1B1F27]"
+                className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E0E2E0] bg-white transition-colors hover:border-[#C2D4F8] dark:border-[#2E3440] dark:bg-[#1B1F27] dark:hover:border-[#3A4D70]"
               >
-                <div className="p-5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedService(svc)}
+                  className="block w-full flex-1 p-5 text-left transition-colors hover:bg-[#F8FAFD] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0B57D0] dark:hover:bg-[#212734] dark:focus-visible:outline-[#8AB4F8]"
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-3.5">
                       <span
@@ -578,17 +550,19 @@ export function ServicesHubSection({
                         : defaultSummaryText}
                     </p>
                   </div>
-                </div>
+                </button>
 
                 {/* Card Footer Actions */}
                 <div className="flex items-center justify-between border-t border-[#E8EAED] px-5 py-3 text-xs font-medium dark:border-[#2A303B]">
                   <button
                     type="button"
                     onClick={() => setSelectedService(svc)}
-                    className="text-[#444746] transition-colors hover:text-[#1F1F1F] hover:underline dark:text-[#9AA0A6] dark:hover:text-[#E8EAED]"
+                    className="text-[#0B57D0] transition-colors hover:underline dark:text-[#8AB4F8]"
                   >
                     {svc.accountScope === 'account'
-                      ? t.servicesDetailsBtn
+                      ? locale === 'id'
+                        ? 'Lihat ringkasan & isi'
+                        : 'View summary & items'
                       : locale === 'id'
                       ? 'Detail layanan'
                       : 'Service details'}
@@ -597,13 +571,13 @@ export function ServicesHubSection({
                     href={svc.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[#0B57D0] hover:underline dark:text-[#8AB4F8]"
+                    className="inline-flex items-center gap-1.5 text-[#444746] hover:text-[#1F1F1F] hover:underline dark:text-[#9AA0A6] dark:hover:text-[#E8EAED]"
                   >
                     <span>
                       {liveAvailable
                         ? t.servicesOpenBtn
                         : locale === 'id'
-                        ? 'Lihat pratinjau'
+                        ? 'Pratinjau'
                         : 'Preview'}
                     </span>
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -615,126 +589,13 @@ export function ServicesHubSection({
         </div>
       )}
 
-      {/* Per-Service Read-Only Account Summary / Detail Modal */}
-      <ModalDialog
-        open={Boolean(selectedService)}
-        title={selectedService ? selectedService.name : ''}
+      {/* Per-Service Read-Only Account Summary & Items Modal */}
+      <ServiceDetailModal
+        service={selectedService}
+        snapshot={selectedSnap}
+        locale={locale}
         onClose={() => setSelectedService(null)}
-      >
-        {selectedService && (
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF2F7] text-[#0B57D0] dark:bg-[#222836] dark:text-[#8AB4F8]">
-                <ServiceGlyph iconKey={selectedService.iconKey} className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                  {selectedService.domain}
-                </p>
-                <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                  {locale === 'id' ? selectedService.category.id : selectedService.category.en}
-                  {' · '}
-                  {getAvailabilityLabel(selectedService, locale)}
-                  {' · '}
-                  {getScopeLabel(selectedService.accountScope, locale)}
-                </p>
-              </div>
-            </div>
-
-            <p className="text-sm leading-relaxed text-[#444746] dark:text-[#C4C7C5]">
-              {locale === 'id' ? selectedService.summary.id : selectedService.summary.en}
-            </p>
-
-            {selectedService.relatedDomains && selectedService.relatedDomains.length > 0 && (
-              <div className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                  {locale === 'id' ? 'Alamat terkait: ' : 'Related addresses: '}
-                </span>
-                {selectedService.relatedDomains.join(' · ')}
-              </div>
-            )}
-
-            {selectedService.liveChildren && selectedService.liveChildren.length > 0 && (
-              <div className="rounded-2xl border border-[#E8EAED] p-3.5 dark:border-[#2A303B]">
-                <p className="text-xs font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                  {locale === 'id'
-                    ? 'Layanan aktif di dalam grup ini'
-                    : 'Active apps included in this group'}
-                </p>
-                <div className="mt-2 divide-y divide-[#ECEEF1] dark:divide-[#2A303B]">
-                  {selectedService.liveChildren.map((child) => (
-                    <a
-                      key={child.domain}
-                      href={`https://${child.domain}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between py-2 text-xs transition-colors hover:text-[#0B57D0] dark:hover:text-[#8AB4F8]"
-                    >
-                      <span className="font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                        {child.name}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[#5F6368] dark:text-[#9AA0A6]">
-                        <span>{child.domain}</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </span>
-                    </a>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="rounded-2xl bg-[#F8FAFD] p-4 dark:bg-[#14171D]">
-              <p className="text-xs font-medium uppercase tracking-wide text-[#5F6368] dark:text-[#9AA0A6]">
-                {selectedService.accountScope === 'account'
-                  ? locale === 'id'
-                    ? 'Ringkasan aktivitas akun Anda'
-                    : 'Your account activity summary'
-                  : locale === 'id'
-                  ? 'Status akses layanan'
-                  : 'Service access status'}
-              </p>
-              <p className="mt-1.5 text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                {selectedSnap
-                  ? locale === 'id'
-                    ? selectedSnap.summaryId
-                    : selectedSnap.summaryEn
-                  : getScopeLabel(selectedService.accountScope, locale)}
-              </p>
-
-              {selectedSnap && selectedSnap.highlights.length > 0 && (
-                <dl className="mt-3 divide-y divide-[#E8EAED] border-t border-[#E8EAED] pt-2 dark:divide-[#2A303B] dark:border-[#2A303B]">
-                  {selectedSnap.highlights.map((h) => (
-                    <div key={h.labelEn} className="flex items-center justify-between py-2 text-xs">
-                      <dt className="text-[#5F6368] dark:text-[#9AA0A6]">
-                        {locale === 'id' ? h.labelId : h.labelEn}
-                      </dt>
-                      <dd className="font-medium tabular-nums text-[#1F1F1F] dark:text-[#E8EAED]">
-                        {h.value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-              <p className="mt-2.5 text-[11px] leading-relaxed text-[#5F6368] dark:text-[#9AA0A6]">
-                {getScopeDescription(selectedService.accountScope, locale)}
-              </p>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <SecondaryButton onClick={() => setSelectedService(null)}>{t.close}</SecondaryButton>
-              <a
-                href={selectedService.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full bg-[#0B57D0] px-5 py-2 text-sm font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#0842A0] dark:bg-[#8AB4F8] dark:text-[#0B1426] dark:hover:bg-[#A8C7FA]"
-              >
-                <span>{t.servicesOpenBtn}</span>
-                <ExternalLink className="h-4 w-4" />
-              </a>
-            </div>
-          </div>
-        )}
-      </ModalDialog>
+      />
     </div>
   );
 }

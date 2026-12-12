@@ -4,6 +4,7 @@ import {
   assertReadOnlyUserSelectSql,
   AVATAR_MAX_BYTES,
   buildAccountsAuthorizeUrl,
+  buildAccountsSocialLinkUrl,
   buildUserIdentityCandidates,
   canClaimPublicSlug,
   canUnlinkSocialProvider,
@@ -12,6 +13,9 @@ import {
   filterEcosystemServices,
   generatePkceVerifier,
   getEcosystemCatalogStats,
+  normalizeServiceSummaryPayload,
+  normalizeSocialProvidersFromRpc,
+  parseSocialProviderAvailability,
   sanitizePublicUrl,
   searchDashboardActions,
   validateBillingProfile,
@@ -278,4 +282,77 @@ test('VZ Mail opt-in activation requires explicit terms consent and is idempoten
   });
   assert.equal(already.allowed, true);
   assert.equal(already.alreadyActivated, true);
+});
+
+test('normalizeServiceSummaryPayload supports bilingual & compact shapes and sanitizes read-only item URLs', () => {
+  assert.equal(normalizeServiceSummaryPayload(null), null);
+  assert.equal(normalizeServiceSummaryPayload({ ok: false }), null);
+
+  const normalized = normalizeServiceSummaryPayload({
+    ok: true,
+    headline: '59 dokumen & 0 publikasi aktif',
+    highlights: [
+      { label: 'Dokumen saya', value: '59' },
+      { labelId: 'Dibagikan ke saya', labelEn: 'Shared with me', value: '3' },
+    ],
+    recentItems: [
+      {
+        id: 'doc_1',
+        title: 'Catatan Desain Q4',
+        subtitle: 'docs.vz.gay · Privat',
+        badge: 'Docs',
+        url: 'https://docs.vz.gay/d/doc_1',
+        updatedAt: '2026-12-08T18:30:00.000Z',
+      },
+      {
+        id: 'doc_bad_url',
+        title: 'Lampiran Tanpa Tautan Aman',
+        url: 'javascript:alert(1)',
+      },
+    ],
+    lastActivityAt: '2026-12-08T18:30:00.000Z',
+  });
+
+  assert.ok(normalized);
+  assert.equal(normalized.hasActivity, true);
+  assert.equal(normalized.summaryId, '59 dokumen & 0 publikasi aktif');
+  assert.equal(normalized.summaryEn, '59 dokumen & 0 publikasi aktif');
+  assert.equal(normalized.highlights.length, 2);
+  assert.equal(normalized.highlights[0].labelId, 'Dokumen saya');
+  assert.equal(normalized.highlights[0].labelEn, 'Dokumen saya');
+  assert.equal(normalized.items.length, 2);
+  assert.equal(normalized.items[0].url, 'https://docs.vz.gay/d/doc_1');
+  assert.equal(normalized.items[1].url, undefined);
+});
+
+test('vzaccounts social OAuth link URL, RPC normalizer, and availability parser work cleanly', () => {
+  const linkUrl = buildAccountsSocialLinkUrl({
+    accountsOrigin: 'https://accounts.vz.gay/',
+    provider: 'google',
+    returnTo: 'https://myaccount.vz.gay/?section=security',
+  });
+  const parsed = new URL(linkUrl);
+  assert.equal(parsed.origin, 'https://accounts.vz.gay');
+  assert.equal(parsed.pathname, '/api/auth/social/google/start');
+  assert.equal(parsed.searchParams.get('mode'), 'link');
+  assert.equal(parsed.searchParams.get('return_to'), 'https://myaccount.vz.gay/?section=security');
+
+  const normalized = normalizeSocialProvidersFromRpc([
+    { provider: 'google', provider_email: 'user@gmail.com', linked_at: '2026-12-01T00:00:00Z' },
+    { provider: 'github', email: 'user@github.com', linkedAt: '2026-12-02T00:00:00Z' },
+    { provider: 'unknown_provider', email: 'x@y.com' },
+  ]);
+  assert.equal(normalized.length, 2);
+  assert.deepEqual(normalized[0], {
+    provider: 'google',
+    email: 'user@gmail.com',
+    linkedAt: '2026-12-01T00:00:00Z',
+  });
+  assert.equal(normalized[1].provider, 'github');
+
+  const avail = parseSocialProviderAvailability({ google: true, github: true, apple: false });
+  assert.equal(avail.google, true);
+  assert.equal(avail.github, true);
+  assert.equal(avail.apple, false);
+  assert.equal(avail.tiktok, false);
 });

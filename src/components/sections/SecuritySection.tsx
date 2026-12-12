@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookKey,
   Check,
   Copy,
+  ExternalLink,
   Fingerprint,
   KeyRound,
   Mail,
@@ -11,9 +12,18 @@ import {
   Smartphone,
   Trash2,
 } from 'lucide-react';
-import { apiRequest, translateError, type DashboardUser } from '../../lib/apiClient';
+import {
+  apiRequest,
+  translateError,
+  type DashboardUser,
+  type SocialConfigResponse,
+} from '../../lib/apiClient';
 import type { PhoneChannel } from '../../lib/authCore';
-import { ALL_SOCIAL_PROVIDERS, type OAuthSocialProvider } from '../../lib/dashboardCore';
+import {
+  ALL_SOCIAL_PROVIDERS,
+  buildAccountsSocialLinkUrl,
+  type OAuthSocialProvider,
+} from '../../lib/dashboardCore';
 import { DICTIONARY, type Locale } from '../../lib/i18n';
 import { SOCIAL_PROVIDER_LABELS, SocialProviderIcon } from '../SocialBrandIcons';
 import {
@@ -93,10 +103,54 @@ export function SecuritySection({ user, locale, onUserUpdated }: SecuritySection
   const [phoneCode, setPhoneCode] = useState('');
   const [phoneError, setPhoneError] = useState('');
 
-  // Social Link modal
-  const [linkProvider, setLinkProvider] = useState<OAuthSocialProvider | null>(null);
-  const [linkEmail, setLinkEmail] = useState(user.primaryEmail);
-  const [linkError, setLinkError] = useState('');
+  // Live OAuth provider readiness from accounts.vz.gay (centralized OAuth credentials)
+  const [socialConfig, setSocialConfig] = useState<{
+    loaded: boolean;
+    accountsUrl: string;
+    previewMode: boolean;
+    providers: Record<string, boolean>;
+  }>({
+    loaded: false,
+    accountsUrl: 'https://accounts.vz.gay',
+    previewMode: false,
+    providers: {},
+  });
+
+  useEffect(() => {
+    let active = true;
+    void apiRequest<SocialConfigResponse>('/api/dashboard/social/config').then((resp) => {
+      if (!active || !resp.ok) return;
+      setSocialConfig({
+        loaded: true,
+        accountsUrl: resp.data.accountsUrl || 'https://accounts.vz.gay',
+        previewMode: Boolean(resp.data.previewMode),
+        providers: resp.data.providers || {},
+      });
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    const linkedParam = params.get('social_linked') as OAuthSocialProvider | null;
+    const socialErr = params.get('social_error');
+    if (linkedParam && ALL_SOCIAL_PROVIDERS.includes(linkedParam)) {
+      const label = SOCIAL_PROVIDER_LABELS[linkedParam];
+      setNotice(
+        locale === 'id'
+          ? `Akun ${label} berhasil ditautkan melalui accounts.vz.gay.`
+          : `${label} account successfully linked via accounts.vz.gay.`
+      );
+      params.delete('social_linked');
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } else if (socialErr) {
+      setError(translateError(socialErr, locale));
+      params.delete('social_error');
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+    return () => {
+      active = false;
+    };
+  }, [locale]);
 
   async function handleTogglePassword(next: boolean) {
     setError('');
@@ -377,27 +431,36 @@ export function SecuritySection({ user, locale, onUserUpdated }: SecuritySection
     }
   }
 
-  async function handleConfirmLinkSocial(e: React.FormEvent) {
-    e.preventDefault();
-    if (!linkProvider) return;
-    setLinkError('');
+  async function handleStartLinkSocial(provider: OAuthSocialProvider) {
+    setError('');
+    setNotice('');
+    if (!socialConfig.previewMode) {
+      const targetUrl = buildAccountsSocialLinkUrl({
+        accountsOrigin: socialConfig.accountsUrl || 'https://accounts.vz.gay',
+        provider,
+        returnTo: `${window.location.origin}/?section=security`,
+      });
+      window.location.assign(targetUrl);
+      return;
+    }
+
+    // Local preview simulation (no live accounts.vz.gay redirect in preview container)
     setBusy(true);
     try {
       const resp = await apiRequest<{ user: DashboardUser }>('/api/dashboard/social/link', {
         method: 'POST',
-        body: { provider: linkProvider, email: linkEmail },
+        body: { provider, email: user.primaryEmail },
       });
       if (!resp.ok || !resp.data.user) {
-        setLinkError(translateError(resp.data.error, locale));
+        setError(translateError(resp.data.error, locale));
         return;
       }
       onUserUpdated(resp.data.user);
       setNotice(
         locale === 'id'
-          ? `Akun ${SOCIAL_PROVIDER_LABELS[linkProvider]} berhasil ditautkan.`
-          : `${SOCIAL_PROVIDER_LABELS[linkProvider]} account linked.`
+          ? `Akun ${SOCIAL_PROVIDER_LABELS[provider]} berhasil ditautkan.`
+          : `${SOCIAL_PROVIDER_LABELS[provider]} account linked.`
       );
-      setLinkProvider(null);
     } finally {
       setBusy(false);
     }
@@ -637,15 +700,24 @@ export function SecuritySection({ user, locale, onUserUpdated }: SecuritySection
         />
       </SectionCard>
 
-      {/* 3. Linked Third-Party Social Accounts (13 Providers) */}
-      <SectionCard title={t.linkedAccountsTitle} subtitle={t.linkedAccountsSubtitle}>
+      {/* 3. Linked Third-Party Social Accounts (13 Providers via accounts.vz.gay) */}
+      <SectionCard
+        title={t.linkedAccountsTitle}
+        subtitle={
+          locale === 'id'
+            ? 'Hubungkan atau putuskan penyedia login pihak ketiga melalui autentikasi resmi di accounts.vz.gay.'
+            : 'Connect or disconnect third-party sign-in providers through official authentication at accounts.vz.gay.'
+        }
+      >
         <div className="divide-y divide-[#E8EAED] border-t border-[#E8EAED] dark:divide-[#2A303B] dark:border-[#2A303B]">
           {ALL_SOCIAL_PROVIDERS.map((provider) => {
             const linked = user.socialProviders.find((item) => item.provider === provider);
             const providerLabel = SOCIAL_PROVIDER_LABELS[provider];
+            const isConfigured = !socialConfig.loaded || socialConfig.providers[provider] === true;
             return (
               <div
                 key={provider}
+                data-social-provider={provider}
                 className="flex flex-col gap-3 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex min-w-0 items-center gap-3.5">
@@ -659,9 +731,13 @@ export function SecuritySection({ user, locale, onUserUpdated }: SecuritySection
                     <p className="truncate text-xs text-[#5F6368] dark:text-[#9AA0A6]">
                       {linked
                         ? `${linked.email} · ${locale === 'id' ? 'Tertaut' : 'Linked'}`
+                        : isConfigured
+                        ? locale === 'id'
+                          ? 'Siap ditautkan melalui accounts.vz.gay'
+                          : 'Ready to link via accounts.vz.gay'
                         : locale === 'id'
-                        ? 'Belum ditautkan'
-                        : 'Not linked'}
+                        ? 'Belum diaktifkan'
+                        : 'Not enabled yet'}
                     </p>
                   </div>
                 </div>
@@ -670,16 +746,19 @@ export function SecuritySection({ user, locale, onUserUpdated }: SecuritySection
                   <DangerButton disabled={busy} onClick={() => handleUnlinkSocial(provider)}>
                     {t.unlinkAccount}
                   </DangerButton>
-                ) : (
+                ) : isConfigured ? (
                   <SecondaryButton
                     disabled={busy}
                     onClick={() => {
-                      setLinkProvider(provider);
-                      setLinkEmail(user.primaryEmail);
-                      setLinkError('');
+                      void handleStartLinkSocial(provider);
                     }}
                   >
-                    {t.linkAccount}
+                    <span>{t.linkAccount}</span>
+                    {!socialConfig.previewMode && <ExternalLink className="h-3.5 w-3.5" />}
+                  </SecondaryButton>
+                ) : (
+                  <SecondaryButton disabled>
+                    {locale === 'id' ? 'Belum tersedia' : 'Unavailable'}
                   </SecondaryButton>
                 )}
               </div>
@@ -963,39 +1042,6 @@ export function SecuritySection({ user, locale, onUserUpdated }: SecuritySection
             </div>
           </form>
         )}
-      </ModalDialog>
-
-      {/* Link Social Account Modal */}
-      <ModalDialog
-        open={Boolean(linkProvider)}
-        title={
-          linkProvider
-            ? `${t.linkAccount} ${SOCIAL_PROVIDER_LABELS[linkProvider]}`
-            : t.linkAccount
-        }
-        onClose={() => setLinkProvider(null)}
-      >
-        <form onSubmit={handleConfirmLinkSocial} className="space-y-4">
-          <p className="text-sm text-[#444746] dark:text-[#9AA0A6]">
-            {locale === 'id'
-              ? 'Konfirmasi alamat email akun pihak ketiga yang ingin ditautkan ke Akun VZ Anda.'
-              : 'Confirm the email address of the third-party account to connect to your VZ Account.'}
-          </p>
-          {linkError && <ErrorBanner message={linkError} />}
-          <FloatingInput
-            type="email"
-            label={locale === 'id' ? 'Email akun pihak ketiga' : 'Third-party account email'}
-            value={linkEmail}
-            onChange={(e) => setLinkEmail(e.target.value)}
-            required
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <SecondaryButton onClick={() => setLinkProvider(null)}>{t.cancel}</SecondaryButton>
-            <PrimaryButton type="submit" loading={busy}>
-              {t.linkAccount}
-            </PrimaryButton>
-          </div>
-        </form>
       </ModalDialog>
     </div>
   );

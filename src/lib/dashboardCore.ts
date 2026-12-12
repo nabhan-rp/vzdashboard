@@ -366,6 +366,65 @@ export function canUnlinkSocialProvider(params: {
   return { allowed: true };
 }
 
+/**
+ * Builds the real OAuth 2.0 linking redirect URL hosted centrally by `accounts.vz.gay`
+ * (`vzaccounts` owns all 13 OAuth client credentials and redirect URIs).
+ */
+export function buildAccountsSocialLinkUrl(params: {
+  accountsOrigin: string;
+  provider: OAuthSocialProvider;
+  returnTo: string;
+}): string {
+  const base = params.accountsOrigin.replace(/\/+$/, '');
+  const url = new URL(`${base}/api/auth/social/${encodeURIComponent(params.provider)}/start`);
+  url.searchParams.set('mode', 'link');
+  url.searchParams.set('return_to', params.returnTo);
+  return url.toString();
+}
+
+/**
+ * Normalizes linked social identities returned by `vzaccounts` internal RPC
+ * (supports both camelCase `{ email, linkedAt }` and snake_case `{ provider_email, linked_at }`).
+ */
+export function normalizeSocialProvidersFromRpc(
+  raw: unknown
+): Array<{ provider: SocialProvider; email: string; linkedAt: string }> {
+  if (!Array.isArray(raw)) return [];
+  const allowed = new Set<string>([...ALL_SOCIAL_PROVIDERS, 'auth0']);
+  const out: Array<{ provider: SocialProvider; email: string; linkedAt: string }> = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const provider = String(row.provider ?? '').trim().toLowerCase();
+    if (!allowed.has(provider) || seen.has(provider)) continue;
+    seen.add(provider);
+    const email = String(row.email ?? row.provider_email ?? '').trim();
+    const linkedAt = String(row.linkedAt ?? row.linked_at ?? '').trim() || new Date().toISOString();
+    out.push({
+      provider: provider as SocialProvider,
+      email,
+      linkedAt,
+    });
+  }
+  return out;
+}
+
+/**
+ * Parses `/api/auth/social/config` status payload from `vzaccounts` into a clean
+ * per-provider readiness map for all 13 OAuth providers.
+ */
+export function parseSocialProviderAvailability(
+  raw: unknown
+): Record<OAuthSocialProvider, boolean> {
+  const map = {} as Record<OAuthSocialProvider, boolean>;
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  for (const provider of ALL_SOCIAL_PROVIDERS) {
+    map[provider] = obj[provider] === true;
+  }
+  return map;
+}
+
 export function generatePkceVerifier(length = 64): string {
   const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
   const random = new Uint8Array(length);
@@ -472,6 +531,132 @@ export function buildUserIdentityCandidates(params: {
     )
   );
   return { subs, emails };
+}
+
+// ============================================================================
+// Read-Only Ecosystem Service Summary & Item List Normalizer
+// ============================================================================
+export interface ServiceUserHighlight {
+  labelId: string;
+  labelEn: string;
+  value: string;
+}
+
+export interface ServiceUserItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  url?: string;
+  updatedAt?: string;
+}
+
+export interface NormalizedServiceSummary {
+  connected: boolean;
+  hasActivity: boolean;
+  summaryId: string;
+  summaryEn: string;
+  highlights: ServiceUserHighlight[];
+  items: ServiceUserItem[];
+  lastActivityAt: string | null;
+}
+
+/**
+ * Normalizes and sanitizes read-only JSON responses from sibling VZ services'
+ * `GET /internal/v1/user-summary` endpoints. Supports both bilingual
+ * (`summaryId`/`summaryEn`, `{ labelId, labelEn, value }`) and compact
+ * (`headline`, `{ label, value }`) shapes plus optional read-only `items` / `recentItems`.
+ */
+export function normalizeServiceSummaryPayload(
+  raw: unknown
+): NormalizedServiceSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = raw as Record<string, unknown>;
+  if (data.ok === false) return null;
+
+  const fallbackHeadline =
+    typeof data.headline === 'string' ? data.headline.trim().slice(0, 200) : '';
+  const summaryId =
+    (typeof data.summaryId === 'string' && data.summaryId.trim().slice(0, 200)) ||
+    fallbackHeadline ||
+    'Terhubung ke Akun VZ';
+  const summaryEn =
+    (typeof data.summaryEn === 'string' && data.summaryEn.trim().slice(0, 200)) ||
+    fallbackHeadline ||
+    'Connected to VZ Account';
+
+  const rawHighlights = Array.isArray(data.highlights) ? data.highlights : [];
+  const highlights: ServiceUserHighlight[] = [];
+  for (const entry of rawHighlights.slice(0, 8)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const h = entry as Record<string, unknown>;
+    const genericLabel = typeof h.label === 'string' ? h.label.trim().slice(0, 80) : '';
+    const labelId =
+      (typeof h.labelId === 'string' && h.labelId.trim().slice(0, 80)) || genericLabel;
+    const labelEn =
+      (typeof h.labelEn === 'string' && h.labelEn.trim().slice(0, 80)) || genericLabel || labelId;
+    const value = String(h.value ?? '').trim().slice(0, 120);
+    if (!labelId || !value) continue;
+    highlights.push({ labelId, labelEn, value });
+  }
+
+  const rawItems = Array.isArray(data.items)
+    ? data.items
+    : Array.isArray(data.recentItems)
+    ? data.recentItems
+    : [];
+  const items: ServiceUserItem[] = [];
+  for (let i = 0; i < Math.min(rawItems.length, 12); i += 1) {
+    const entry = rawItems[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const title = String(item.title ?? item.name ?? '').trim().slice(0, 140);
+    if (!title) continue;
+    const id = String(item.id ?? `item_${i + 1}`).trim().slice(0, 80) || `item_${i + 1}`;
+    const subtitle =
+      typeof item.subtitle === 'string' && item.subtitle.trim()
+        ? item.subtitle.trim().slice(0, 160)
+        : typeof item.description === 'string' && item.description.trim()
+        ? item.description.trim().slice(0, 160)
+        : undefined;
+    const badge =
+      typeof item.badge === 'string' && item.badge.trim()
+        ? item.badge.trim().slice(0, 40)
+        : typeof item.type === 'string' && item.type.trim()
+        ? item.type.trim().slice(0, 40)
+        : undefined;
+    const updatedAt =
+      typeof item.updatedAt === 'string' && item.updatedAt.trim()
+        ? item.updatedAt.trim().slice(0, 40)
+        : typeof item.updated_at === 'string' && item.updated_at.trim()
+        ? item.updated_at.trim().slice(0, 40)
+        : undefined;
+
+    let url: string | undefined;
+    if (typeof item.url === 'string' && item.url.trim()) {
+      const sanitized = sanitizePublicUrl(item.url);
+      if (sanitized.valid && sanitized.url) {
+        url = sanitized.url;
+      }
+    }
+
+    items.push({ id, title, subtitle, badge, url, updatedAt });
+  }
+
+  const lastActivityAt =
+    typeof data.lastActivityAt === 'string' && data.lastActivityAt.trim()
+      ? data.lastActivityAt.trim().slice(0, 40)
+      : null;
+
+  return {
+    connected: true,
+    hasActivity: Boolean(data.hasActivity) || items.length > 0,
+    summaryId,
+    summaryEn,
+    highlights,
+    items,
+    lastActivityAt,
+  };
 }
 
 // ============================================================================
@@ -622,7 +807,15 @@ export const VZ_ECOSYSTEM_SERVICES: readonly VzEcosystemService[] = [
     name: 'VZ Desk',
     url: 'https://desk.vz.gay',
     domain: 'desk.vz.gay',
-    relatedDomains: ['view.vz.gay', 'pub.vz.gay', 'docs.vz.gay', 'sheets.vz.gay', 'forms.vz.gay'],
+    relatedDomains: [
+      'view.vz.gay',
+      'pub.vz.gay',
+      'docs.vz.gay',
+      'sheets.vz.gay',
+      'presentations.vz.gay',
+      'forms.vz.gay',
+      'data.vz.gay',
+    ],
     liveChildren: [
       { name: 'VZ Desk View', domain: 'view.vz.gay', kind: 'app' },
       { name: 'VZ Desk Pub', domain: 'pub.vz.gay', kind: 'app' },

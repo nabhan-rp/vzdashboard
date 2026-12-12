@@ -40,6 +40,8 @@ import {
   detectAvatarMimeAndValidate,
   evaluateVzMailActivationRequest,
   generatePkceVerifier,
+  normalizeSocialProvidersFromRpc,
+  parseSocialProviderAvailability,
   sanitizePublicSlug,
   sanitizePublicUrl,
   validateBillingProfile,
@@ -451,6 +453,13 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     ok: boolean;
     user?: Record<string, string | number | null>;
     methods?: Array<{ id: string; method_type: string; label: string; enabled: number; created_at: string }>;
+    socialProviders?: Array<{
+      provider: string;
+      email?: string | null;
+      provider_email?: string | null;
+      linkedAt?: string | null;
+      linked_at?: string | null;
+    }>;
     retiredUsernames?: Array<{
       username: string;
       replaced_by_username: string | null;
@@ -465,6 +474,7 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
   const passkeys = secMethods
     .filter((m) => m.method_type === 'passkey')
     .map((m) => ({ id: m.id, label: m.label, createdAt: m.created_at }));
+  const linkedSocialProviders = normalizeSocialProvidersFromRpc(secRpc?.socialProviders);
 
   const firstName = String(profile?.first_name || session.username);
   const middleName = String(profile?.middle_name || '');
@@ -575,7 +585,7 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     recoveryPhraseEnabled: enabled2fa.includes('recovery_phrase'),
     passkeys,
     enabled2faMethods: enabled2fa,
-    socialProviders: [],
+    socialProviders: linkedSocialProviders,
     billing: {
       companyName: String(billing?.company_name || ''),
       addressLine1: String(billing?.address_line1 || ''),
@@ -1551,6 +1561,68 @@ export default {
           return json({ ok: false, error: 'WEAK_PASSWORD' }, 400);
         }
         await logActivity(env, session.ownerSub, 'password_change', 'Mengubah kata sandi akun', 'Changed account password', request);
+        return json({ ok: true, user: await loadFullDashboardUser(env, session) });
+      }
+
+      // Live OAuth provider availability proxied centrally from `accounts.vz.gay` (`vzaccounts`)
+      if (path === '/api/dashboard/social/config' && request.method === 'GET') {
+        let rawConfig: unknown = null;
+        try {
+          const resp = env.VZACCOUNTS
+            ? await env.VZACCOUNTS.fetch(`${accountsIssuer}/api/auth/social/config`, { method: 'GET' })
+            : await fetch(`${accountsIssuer}/api/auth/social/config`, {
+                method: 'GET',
+                signal: AbortSignal.timeout(3000),
+              });
+          if (resp.ok) {
+            rawConfig = await resp.json();
+          }
+        } catch {
+          rawConfig = null;
+        }
+        return json({
+          ok: true,
+          accountsUrl: accountsIssuer,
+          previewMode: false,
+          providers: parseSocialProviderAvailability(rawConfig),
+        });
+      }
+
+      // Unlink a third-party OAuth identity (delegated to `vzaccounts` Single Source of Truth)
+      if (path.startsWith('/api/dashboard/social/') && request.method === 'DELETE') {
+        const provider = decodeURIComponent(path.slice('/api/dashboard/social/'.length)).toLowerCase();
+        if (!ALL_SOCIAL_PROVIDERS.includes(provider as OAuthSocialProvider) && provider !== 'auth0') {
+          return json({ ok: false, error: 'DEFAULT' }, 400);
+        }
+        const currentUser = await loadFullDashboardUser(env, session);
+        const guard = canUnlinkSocialProvider({
+          passwordEnabled: currentUser.passwordEnabled,
+          primaryEmailVerified: currentUser.primaryEmailVerified,
+          passkeyCount: currentUser.passkeys.length,
+          linkedSocialCount: currentUser.socialProviders.length,
+        });
+        if (!guard.allowed) {
+          return json({ ok: false, error: guard.reason }, 400);
+        }
+        const rpc = await callAccountsInternalRpcDetailed<{ ok: boolean }>(
+          env,
+          '/internal/v1/social/unlink',
+          { userId: session.ownerSub, provider }
+        );
+        if (!rpc.ok) {
+          if (rpc.status === 404) {
+            return json({ ok: false, error: 'SOCIAL_UNLINK_NOT_SUPPORTED' }, 501);
+          }
+          return json({ ok: false, error: rpc.data?.error || 'ACCOUNTS_SYNC_UNAVAILABLE' }, rpc.status >= 400 ? rpc.status : 502);
+        }
+        await logActivity(
+          env,
+          session.ownerSub,
+          'social_unlink',
+          `Memutuskan tautan akun ${provider}`,
+          `Unlinked ${provider} account`,
+          request
+        );
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 

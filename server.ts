@@ -737,6 +737,24 @@ async function startServer() {
           { labelId: 'Halaman bio', labelEn: 'Bio pages', value: '3' },
           { labelId: 'Tautan pendek', labelEn: 'Short links', value: '14' },
         ],
+        items: [
+          {
+            id: 'bio_nadia',
+            title: 'imy.li/nadia',
+            subtitle: 'Halaman bio utama · 412 kunjungan',
+            badge: 'Bio',
+            url: 'https://links.vz.gay',
+            updatedAt: '2026-12-08T22:10:00.000Z',
+          },
+          {
+            id: 'short_portofolio',
+            title: 'imy.li/karya-2026',
+            subtitle: 'Tautan singkat · 89 klik',
+            badge: 'Tautan',
+            url: 'https://links.vz.gay',
+            updatedAt: '2026-12-06T14:20:00.000Z',
+          },
+        ],
         lastActivityAt: '2026-12-08T22:10:00.000Z',
       },
       desk: {
@@ -749,6 +767,32 @@ async function startServer() {
           { labelId: 'Formulir aktif', labelEn: 'Active forms', value: '2' },
           { labelId: 'Publikasi berbagi', labelEn: 'Shared publications', value: '4' },
         ],
+        items: [
+          {
+            id: 'desk_doc_1',
+            title: 'Rencana Produk & Riset Q4 2026',
+            subtitle: 'docs.vz.gay · Privat',
+            badge: 'Docs',
+            url: 'https://docs.vz.gay',
+            updatedAt: '2026-12-08T18:30:00.000Z',
+          },
+          {
+            id: 'desk_sheet_1',
+            title: 'Anggaran Operasional Studio',
+            subtitle: 'sheets.vz.gay · Dibagikan ke 2 orang',
+            badge: 'Sheets',
+            url: 'https://sheets.vz.gay',
+            updatedAt: '2026-12-07T15:10:00.000Z',
+          },
+          {
+            id: 'desk_form_1',
+            title: 'Formulir Umpan Balik Komunitas',
+            subtitle: 'forms.vz.gay · 38 tanggapan',
+            badge: 'Forms',
+            url: 'https://forms.vz.gay',
+            updatedAt: '2026-12-05T11:00:00.000Z',
+          },
+        ],
         lastActivityAt: '2026-12-08T18:30:00.000Z',
       },
       'realtime-comm-group': {
@@ -760,6 +804,24 @@ async function startServer() {
           { labelId: 'Ruang rapat', labelEn: 'Recent rooms', value: '4' },
           { labelId: 'Tautan Cast', labelEn: 'Cast links', value: '1' },
         ],
+        items: [
+          {
+            id: 'rtc_room_1',
+            title: 'Diskusi Desain Mingguan',
+            subtitle: 'room.vz.gay · 4 peserta',
+            badge: 'Room',
+            url: 'https://room.vz.gay',
+            updatedAt: '2026-12-07T16:40:00.000Z',
+          },
+          {
+            id: 'rtc_cast_1',
+            title: 'Obrolan Kreatif Episode 12',
+            subtitle: 'cast.vz.gay · Tautan aktif',
+            badge: 'Cast',
+            url: 'https://cast.vz.gay',
+            updatedAt: '2026-12-04T19:00:00.000Z',
+          },
+        ],
         lastActivityAt: '2026-12-07T16:40:00.000Z',
       },
       files: {
@@ -770,6 +832,16 @@ async function startServer() {
         highlights: [
           { labelId: 'Berkas aktif', labelEn: 'Active files', value: '3' },
           { labelId: 'Ruang terpakai', labelEn: 'Storage used', value: '48 MB' },
+        ],
+        items: [
+          {
+            id: 'file_1',
+            title: 'Brand-Kit-2026.zip',
+            subtitle: '24,6 MB · Brankas pribadi',
+            badge: 'ZIP',
+            url: 'https://files.vz.gay',
+            updatedAt: '2026-12-06T11:20:00.000Z',
+          },
         ],
         lastActivityAt: '2026-12-06T11:20:00.000Z',
       },
@@ -789,6 +861,24 @@ async function startServer() {
         highlights: [
           { labelId: 'Situs aktif', labelEn: 'Active sites', value: '2' },
           { labelId: 'Aset media', labelEn: 'Media assets', value: '18' },
+        ],
+        items: [
+          {
+            id: 'site_1',
+            title: 'Kreasi Nusantara Studio',
+            subtitle: 'builder.vz.gay · Terpublikasi',
+            badge: 'Situs',
+            url: 'https://builder.vz.gay',
+            updatedAt: '2026-12-07T20:15:00.000Z',
+          },
+          {
+            id: 'site_2',
+            title: 'Portofolio Editorial Nadia',
+            subtitle: 'builder.vz.gay · Terpublikasi',
+            badge: 'Situs',
+            url: 'https://builder.vz.gay',
+            updatedAt: '2026-12-02T10:05:00.000Z',
+          },
         ],
         lastActivityAt: '2026-12-07T20:15:00.000Z',
       },
@@ -822,6 +912,24 @@ async function startServer() {
         highlights: [
           { labelId: 'Total markah', labelEn: 'Total bookmarks', value: '14' },
           { labelId: 'Rak terbaru', labelEn: 'Latest shelf', value: 'Desain & Sains' },
+        ],
+        items: [
+          {
+            id: 'lib_1',
+            title: 'Tipografi Antarmuka Modern',
+            subtitle: 'books.vz.gay · Progres 72%',
+            badge: 'Buku',
+            url: 'https://books.vz.gay',
+            updatedAt: '2026-12-08T14:05:00.000Z',
+          },
+          {
+            id: 'lib_2',
+            title: 'Pengantar Komputasi Terdistribusi',
+            subtitle: 'science.vz.gay · Disimpan',
+            badge: 'Sains',
+            url: 'https://science.vz.gay',
+            updatedAt: '2026-12-05T11:45:00.000Z',
+          },
         ],
         lastActivityAt: '2026-12-08T14:05:00.000Z',
       },
@@ -1277,7 +1385,30 @@ async function startServer() {
     res.json({ ok: true, user: serializeDashboardUser(state) });
   });
 
-  // Social Account Bind / Unlink
+  // Social Account OAuth Availability Config & Bind / Unlink
+  app.get('/api/dashboard/social/config', (_req, res) => {
+    res.json({
+      ok: true,
+      accountsUrl: accountsIssuer,
+      previewMode: true,
+      providers: {
+        google: true,
+        apple: true,
+        microsoft: true,
+        facebook: true,
+        x: true,
+        github: true,
+        tiktok: false,
+        amazon: false,
+        yahoo: false,
+        linkedin: true,
+        line: false,
+        vk: false,
+        yandex: false,
+      },
+    });
+  });
+
   app.post('/api/dashboard/social/link', (req, res) => {
     const body = req.body as { provider?: string; email?: string };
     const provider = String(body.provider ?? '') as OAuthSocialProvider;
