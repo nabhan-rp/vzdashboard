@@ -41,6 +41,8 @@ import {
   detectAvatarMimeAndValidate,
   evaluateVzMailActivationRequest,
   generatePkceVerifier,
+  mergeConnectedApps,
+  normalizeConnectedAppsFromRpc,
   normalizeSocialProvidersFromRpc,
   parseSocialProviderAvailability,
   sanitizePublicSlug,
@@ -561,6 +563,9 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
       reason: string;
       retired_at: string;
     }>;
+    connectedApps?: unknown[];
+    oauthConsents?: unknown[];
+    consents?: unknown[];
   }>(env, '/internal/v1/security/overview', { userId: session.ownerSub });
 
   const secUser = secRpc?.user;
@@ -570,6 +575,9 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
     .filter((m) => m.method_type === 'passkey')
     .map((m) => ({ id: m.id, label: m.label, createdAt: m.created_at }));
   const linkedSocialProviders = normalizeSocialProvidersFromRpc(secRpc?.socialProviders);
+  const rpcConnectedApps = normalizeConnectedAppsFromRpc(
+    secRpc?.connectedApps ?? secRpc?.oauthConsents ?? secRpc?.consents
+  );
 
   const firstName = String(profile?.first_name || session.username);
   const middleName = String(profile?.middle_name || '');
@@ -724,22 +732,25 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
       lastActiveAt: String(d.last_active_at),
       createdAt: String(d.created_at),
     })),
-    connectedApps: (appsRes.results ?? []).map((a) => ({
-      id: String(a.id),
-      clientId: String(a.client_id),
-      appName: String(a.app_name),
-      appDomain: String(a.app_domain),
-      appCategory: a.app_category === 'third_party' ? 'third_party' : 'ecosystem',
-      scopes: (() => {
-        try {
-          return JSON.parse(String(a.scopes_json)) as string[];
-        } catch {
-          return ['openid', 'profile'];
-        }
-      })(),
-      grantedAt: String(a.granted_at),
-      lastUsedAt: String(a.last_used_at),
-    })),
+    connectedApps: mergeConnectedApps({
+      rpcApps: rpcConnectedApps,
+      localApps: (appsRes.results ?? []).map((a) => ({
+        id: String(a.id),
+        clientId: String(a.client_id),
+        appName: String(a.app_name),
+        appDomain: String(a.app_domain),
+        appCategory: a.app_category === 'third_party' ? 'third_party' : 'ecosystem',
+        scopes: (() => {
+          try {
+            return JSON.parse(String(a.scopes_json)) as string[];
+          } catch {
+            return ['openid', 'profile'];
+          }
+        })(),
+        grantedAt: String(a.granted_at),
+        lastUsedAt: String(a.last_used_at),
+      })),
+    }),
     activityLogs: (logsRes.results ?? []).map((l) => ({
       id: String(l.id),
       actionType: String(l.action_type),
@@ -961,6 +972,65 @@ export default {
         return json({ ok: true, from: msg?.from, to: msg?.to, category });
       }
 
+      if (path === '/internal/v1/connected-apps/record' && request.method === 'POST') {
+        const body = (await request.json()) as {
+          ownerSub?: string;
+          userId?: string;
+          clientId?: string;
+          appName?: string;
+          appDomain?: string;
+          appCategory?: string;
+          scopes?: string[];
+        };
+        const ownerSub = String(body.ownerSub ?? body.userId ?? '').trim();
+        const appClientId = String(body.clientId ?? '').trim().slice(0, 80);
+        if (!ownerSub || !appClientId) {
+          return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
+        }
+        const appDomain = String(body.appDomain ?? '')
+          .trim()
+          .replace(/^https?:\/\//i, '')
+          .replace(/\/.*$/, '')
+          .toLowerCase()
+          .slice(0, 120);
+        const appName = String(body.appName ?? appClientId).trim().slice(0, 100);
+        const appCategory =
+          body.appCategory === 'third_party' ||
+          (appDomain &&
+            appDomain !== 'vz.gay' &&
+            !appDomain.endsWith('.vz.gay') &&
+            appDomain !== 'imy.li' &&
+            !appDomain.endsWith('.imy.li'))
+            ? 'third_party'
+            : 'ecosystem';
+        const scopesList =
+          Array.isArray(body.scopes) && body.scopes.length > 0
+            ? body.scopes.map((s) => String(s).trim()).filter(Boolean).slice(0, 12)
+            : ['openid', 'profile', 'email'];
+        await env.DASHBOARD_DB.prepare(
+          `INSERT INTO user_connected_apps (id, owner_sub, client_id, app_name, app_domain, app_category, scopes_json, granted_at, last_used_at, revoked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL)
+           ON CONFLICT(owner_sub, client_id) DO UPDATE SET
+             app_name = excluded.app_name,
+             app_domain = excluded.app_domain,
+             app_category = excluded.app_category,
+             scopes_json = excluded.scopes_json,
+             last_used_at = CURRENT_TIMESTAMP,
+             revoked_at = NULL`
+        )
+          .bind(
+            `app_${randomToken(8)}`,
+            ownerSub,
+            appClientId,
+            appName,
+            appDomain || 'vz.gay',
+            appCategory,
+            JSON.stringify(scopesList)
+          )
+          .run();
+        return json({ ok: true });
+      }
+
       return json({ ok: false, error: 'NOT_FOUND' }, 404);
     }
 
@@ -1157,6 +1227,23 @@ export default {
            VALUES (?, ?, ?, 'desktop', ?, 'Indonesia', '•••.•••.•••', 1)`
         )
           .bind(deviceSessionId, claims.sub, 'Perangkat Web', ua)
+          .run();
+
+        await env.DASHBOARD_DB.prepare(
+          `INSERT INTO user_connected_apps (id, owner_sub, client_id, app_name, app_domain, app_category, scopes_json, granted_at, last_used_at, revoked_at)
+           VALUES (?, ?, ?, ?, ?, 'ecosystem', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL)
+           ON CONFLICT(owner_sub, client_id) DO UPDATE SET
+             last_used_at = CURRENT_TIMESTAMP,
+             revoked_at = NULL`
+        )
+          .bind(
+            `app_${randomToken(8)}`,
+            claims.sub,
+            clientId,
+            'Akun VZ',
+            'myaccount.vz.gay',
+            JSON.stringify(scope.split(/\s+/).filter(Boolean))
+          )
           .run();
 
         const sessionToken = randomToken(32);
@@ -1920,7 +2007,7 @@ export default {
         }
         const rpc = await callAccountsInternalRpcDetailed<{ ok: boolean }>(
           env,
-          '/internal/v1/social/unlink',
+          '/internal/v1/security/social-unlink',
           { userId: session.ownerSub, provider }
         );
         if (!rpc.ok) {
@@ -2004,6 +2091,10 @@ export default {
         )
           .bind(appClientId, session.ownerSub)
           .run();
+        await callAccountsInternalRpc(env, '/internal/v1/security/consent-revoke', {
+          userId: session.ownerSub,
+          clientId: appClientId,
+        });
         await logActivity(env, session.ownerSub, 'app_revoke', 'Mencabut izin akses aplikasi terhubung', 'Revoked connected app access', request);
         queueUserNotificationEmail(ctx, env, session, {
           category: 'security',

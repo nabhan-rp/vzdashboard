@@ -13,6 +13,8 @@ import {
   filterEcosystemServices,
   generatePkceVerifier,
   getEcosystemCatalogStats,
+  mergeConnectedApps,
+  normalizeConnectedAppsFromRpc,
   normalizeServiceSummaryPayload,
   normalizeSocialProvidersFromRpc,
   parseSocialProviderAvailability,
@@ -355,4 +357,57 @@ test('vzaccounts social OAuth link URL, RPC normalizer, and availability parser 
   assert.equal(avail.github, true);
   assert.equal(avail.apple, false);
   assert.equal(avail.tiktok, false);
+});
+
+test('normalizeConnectedAppsFromRpc and mergeConnectedApps unify OIDC consents and active ecosystem services without duplicates', () => {
+  const rpcApps = normalizeConnectedAppsFromRpc([
+    {
+      client_id: 'vzconvert',
+      client_name: 'VZ Convert',
+      service_domain: 'convert.vz.gay',
+      first_party: 1,
+      scopes_json: '["openid","profile","email"]',
+      granted_at: '2026-12-10T01:00:00Z',
+    },
+    {
+      client_id: 'ext_partner',
+      client_name: 'Partner App',
+      service_domain: 'partner.example.com',
+      first_party: 0,
+      scopes: ['openid', 'email'],
+      granted_at: '2026-12-09T01:00:00Z',
+    },
+  ]);
+
+  assert.equal(rpcApps.length, 2);
+  assert.equal(rpcApps[0].appCategory, 'ecosystem');
+  assert.equal(rpcApps[1].appCategory, 'third_party');
+
+  const merged = mergeConnectedApps({
+    rpcApps,
+    localApps: [
+      {
+        id: 'local_1',
+        clientId: 'vzconvert',
+        appName: 'VZ Convert',
+        appDomain: 'convert.vz.gay',
+        appCategory: 'ecosystem',
+        scopes: ['openid'],
+        grantedAt: '2026-12-08T00:00:00Z',
+        lastUsedAt: '2026-12-11T05:00:00Z',
+      },
+    ],
+    activeSnapshots: [
+      { serviceId: 'convert', hasActivity: true, lastActivityAt: '2026-12-11T04:00:00Z' },
+      { serviceId: 'desk', hasActivity: true, lastActivityAt: '2026-12-11T03:00:00Z' },
+      { serviceId: 'games', hasActivity: false, lastActivityAt: null },
+    ],
+  });
+
+  // vzconvert deduplicated, desk added from active snapshot, games skipped (no activity), partner kept
+  assert.equal(merged.length, 3);
+  assert.equal(merged.filter((a) => a.appDomain === 'convert.vz.gay').length, 1);
+  assert.equal(merged.some((a) => a.appDomain === 'desk.vz.gay'), true);
+  assert.equal(merged.some((a) => a.appDomain === 'games.vz.gay'), false);
+  assert.equal(merged[merged.length - 1].appCategory, 'third_party');
 });

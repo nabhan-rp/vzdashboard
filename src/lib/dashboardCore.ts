@@ -2052,3 +2052,168 @@ export function searchDashboardActions(query: string): DashboardSearchItem[] {
       item.keywords.includes(q)
   ).slice(0, 6);
 }
+
+// ============================================================================
+// Connected Apps & OIDC Consent Normalizer + Active Ecosystem Merger
+// ============================================================================
+export interface NormalizedConnectedApp {
+  id: string;
+  clientId: string;
+  appName: string;
+  appDomain: string;
+  appCategory: 'ecosystem' | 'third_party';
+  scopes: string[];
+  grantedAt: string;
+  lastUsedAt: string;
+}
+
+export interface ActiveEcosystemSnapshotHint {
+  serviceId: string;
+  connected?: boolean;
+  hasActivity?: boolean;
+  lastActivityAt?: string | null;
+}
+
+function sanitizeAppDomain(raw: unknown): string {
+  const value = String(raw ?? '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+  if (!value || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(value)) return '';
+  return value;
+}
+
+function parseScopesList(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((s) => String(s ?? '').trim()).filter(Boolean);
+    return cleaned.length > 0 ? Array.from(new Set(cleaned)) : ['openid', 'profile', 'email'];
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parseScopesList(parsed);
+    } catch {
+      const split = raw.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+      if (split.length > 0) return Array.from(new Set(split));
+    }
+  }
+  return ['openid', 'profile', 'email'];
+}
+
+/**
+ * Normalizes connected OIDC/OAuth apps returned by `vzaccounts`
+ * (`POST /internal/v1/security/overview` -> `connectedApps` / `oauthConsents` / `consents`).
+ */
+export function normalizeConnectedAppsFromRpc(raw: unknown): NormalizedConnectedApp[] {
+  if (!Array.isArray(raw)) return [];
+  const results: NormalizedConnectedApp[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const clientId = String(item.clientId ?? item.client_id ?? '').trim().slice(0, 80);
+    if (!clientId) continue;
+    const key = clientId.toLowerCase();
+    if (seen.has(key)) continue;
+
+    const appDomain = sanitizeAppDomain(item.appDomain ?? item.service_domain ?? item.domain);
+    const appName = String(item.appName ?? item.client_name ?? item.name ?? clientId).trim().slice(0, 100);
+    const isEcosystem =
+      item.appCategory === 'ecosystem' ||
+      item.first_party === 1 ||
+      item.first_party === true ||
+      item.firstParty === true ||
+      appDomain === 'vz.gay' ||
+      appDomain.endsWith('.vz.gay') ||
+      appDomain === 'imy.li' ||
+      appDomain.endsWith('.imy.li');
+
+    const grantedAt = String(item.grantedAt ?? item.granted_at ?? new Date().toISOString());
+    const lastUsedAt = String(item.lastUsedAt ?? item.last_used_at ?? grantedAt);
+
+    seen.add(key);
+    results.push({
+      id: String(item.id ?? `oidc_${key}`),
+      clientId,
+      appName: appName || clientId,
+      appDomain: appDomain || 'vz.gay',
+      appCategory: isEcosystem ? 'ecosystem' : 'third_party',
+      scopes: parseScopesList(item.scopes ?? item.scopes_json),
+      grantedAt,
+      lastUsedAt,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Merges connected apps from three real sources without duplicates:
+ * 1) Authoritative OIDC consents from `vzaccounts` (`rpcApps`)
+ * 2) Recorded local dashboard consents (`localApps`)
+ * 3) VZ ecosystem services confirmed active for this user via live summary snapshots (`activeSnapshots`)
+ */
+export function mergeConnectedApps(params: {
+  rpcApps?: NormalizedConnectedApp[];
+  localApps?: NormalizedConnectedApp[];
+  activeSnapshots?: ActiveEcosystemSnapshotHint[];
+}): NormalizedConnectedApp[] {
+  const byKey = new Map<string, NormalizedConnectedApp>();
+  const seenDomains = new Set<string>();
+
+  const upsert = (app: NormalizedConnectedApp) => {
+    const clientKey = app.clientId.toLowerCase();
+    const domainKey = sanitizeAppDomain(app.appDomain);
+    if (!byKey.has(clientKey) && (!domainKey || !seenDomains.has(domainKey))) {
+      byKey.set(clientKey, {
+        ...app,
+        appDomain: domainKey || app.appDomain,
+      });
+      if (domainKey) seenDomains.add(domainKey);
+      return;
+    }
+    const existing = byKey.get(clientKey);
+    if (existing) {
+      const latestUsed =
+        app.lastUsedAt && app.lastUsedAt > existing.lastUsedAt ? app.lastUsedAt : existing.lastUsedAt;
+      byKey.set(clientKey, {
+        ...existing,
+        scopes: Array.from(new Set([...existing.scopes, ...app.scopes])),
+        lastUsedAt: latestUsed,
+      });
+    }
+  };
+
+  for (const app of params.rpcApps ?? []) upsert(app);
+  for (const app of params.localApps ?? []) upsert(app);
+
+  for (const snap of params.activeSnapshots ?? []) {
+    if (!snap.hasActivity) continue;
+    const svc = VZ_ECOSYSTEM_SERVICES.find((s) => s.id === snap.serviceId);
+    if (!svc || svc.accountScope !== 'account') continue;
+    const domain = sanitizeAppDomain(svc.domain);
+    if (!domain || seenDomains.has(domain)) continue;
+    const timestamp = snap.lastActivityAt || new Date().toISOString();
+    upsert({
+      id: `eco_${svc.id}`,
+      clientId: `vz_${svc.id.replace(/[^a-z0-9]/gi, '').toLowerCase()}`,
+      appName: svc.name,
+      appDomain: domain,
+      appCategory: 'ecosystem',
+      scopes:
+        svc.id === 'mail'
+          ? ['openid', 'profile', 'email', 'vz.mail']
+          : ['openid', 'profile', 'email'],
+      grantedAt: timestamp,
+      lastUsedAt: timestamp,
+    });
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (a.appCategory !== b.appCategory) return a.appCategory === 'ecosystem' ? -1 : 1;
+    return b.lastUsedAt.localeCompare(a.lastUsedAt);
+  });
+}
+

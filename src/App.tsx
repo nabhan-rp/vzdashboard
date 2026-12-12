@@ -266,7 +266,12 @@ export default function App() {
         <PrivacyProfileSection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
       )}
       {section === 'apps' && (
-        <ConnectedAppsSection user={user} locale={locale} onUserUpdated={handleUserUpdated} />
+        <ConnectedAppsSection
+          user={user}
+          locale={locale}
+          snapshots={snapshots}
+          onUserUpdated={handleUserUpdated}
+        />
       )}
       {section === 'data' && (
         <DataSettingsSection
