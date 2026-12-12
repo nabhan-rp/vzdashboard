@@ -127,6 +127,15 @@ const WORKER_GROUP_BINDING_MAP: Partial<Record<ServiceWorkerGroup, keyof Ecosyst
   vznurdb: 'VZNURDB',
 };
 
+// Cloudflare Pages projects cannot be targeted via Workers `[[services]]` Service Bindings
+// (Cloudflare API error 10143). When no Service Binding is attached, query their internal
+// read-only summary endpoint over HTTPS with X-VZ-Internal-Secret and a tight timeout.
+const PAGES_SUMMARY_ORIGIN_MAP: Partial<Record<ServiceWorkerGroup, string>> = {
+  vzfiles: 'https://files.vz.gay',
+  vzapp: 'https://app.vz.gay',
+  vzads: 'https://ads.vz.gay',
+};
+
 /**
  * Executes a strictly guarded read-only SELECT query on a sibling service D1 database.
  * Throws immediately if SQL attempts any mutation or omits a parameterized WHERE scope.
@@ -166,6 +175,7 @@ async function fetchServiceBindingSummary(
         'X-VZ-User-Sub': identity.vzSub,
         'X-VZ-Legacy-Sub': identity.legacyAuth0Sub || '',
         'X-VZ-User-Email': identity.primaryEmail,
+        'X-VZ-Mail': identity.vzMail,
         'X-VZ-User-VzMail': identity.vzMail,
       },
     });
@@ -178,7 +188,54 @@ async function fetchServiceBindingSummary(
       highlights?: ServiceUserHighlight[];
       lastActivityAt?: string | null;
     };
-    if (!data.ok) return null;
+    if (!data || data.ok === false) return null;
+    return {
+      connected: true,
+      hasActivity: Boolean(data.hasActivity),
+      summaryId: String(data.summaryId || 'Terhubung ke Akun VZ'),
+      summaryEn: String(data.summaryEn || 'Connected to VZ Account'),
+      highlights: Array.isArray(data.highlights) ? data.highlights.slice(0, 4) : [],
+      lastActivityAt: data.lastActivityAt ? String(data.lastActivityAt) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPagesHttpsSummary(
+  origin: string,
+  secret: string | undefined,
+  serviceId: string,
+  domain: string,
+  identity: UserIdentityContext
+): Promise<Omit<ServiceUserSnapshot, 'serviceId'> | null> {
+  if (!secret) return null;
+  try {
+    const url = `${origin}/internal/v1/user-summary?serviceId=${encodeURIComponent(
+      serviceId
+    )}&domain=${encodeURIComponent(domain)}`;
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'X-VZ-Internal-Secret': secret,
+        'X-VZ-User-Sub': identity.vzSub,
+        'X-VZ-Legacy-Sub': identity.legacyAuth0Sub || '',
+        'X-VZ-User-Email': identity.primaryEmail,
+        'X-VZ-Mail': identity.vzMail,
+        'X-VZ-User-VzMail': identity.vzMail,
+      },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      hasActivity?: boolean;
+      summaryId?: string;
+      summaryEn?: string;
+      highlights?: ServiceUserHighlight[];
+      lastActivityAt?: string | null;
+    };
+    if (!data || data.ok === false) return null;
     return {
       connected: true,
       hasActivity: Boolean(data.hasActivity),
@@ -598,6 +655,21 @@ export async function aggregateUserEcosystemOverview(
       );
       if (rpcRes) {
         return { serviceId: svc.id, ...rpcRes };
+      }
+    } else {
+      // 5b. HTTPS fallback for Cloudflare Pages projects (`vzfiles`, `vzapp`, `vzads`)
+      const pagesOrigin = PAGES_SUMMARY_ORIGIN_MAP[svc.workerGroup];
+      if (pagesOrigin) {
+        const pagesRes = await fetchPagesHttpsSummary(
+          pagesOrigin,
+          env.INTERNAL_RPC_SECRET,
+          svc.id,
+          svc.domain,
+          identity
+        );
+        if (pagesRes) {
+          return { serviceId: svc.id, ...pagesRes };
+        }
       }
     }
 

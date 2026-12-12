@@ -113,99 +113,107 @@ service = "vzaccounts"
  service = "vzmail"
 
 # ==============================================================================
-# 5. Ecosystem Cross-Worker Service Bindings (uncomment as each Worker exposes
-#    `GET /internal/v1/user-summary?serviceId=<id>&domain=<domain>` via the
-#    migration prompts in `/docs/migration-prompts/`).
+# 5. Ecosystem Cross-Worker Service Bindings (Workers ONLY — Cloudflare Pages
+#    projects CANNOT be targets of `[[services]]` Service Bindings, code 10143).
 #    Parent-Worker Multiplexing (1 Worker -> multiple subdomain cards):
 #      - VZMAIL      -> mail.vz.gay, links.vz.gay
 #      - VZBUILDER   -> builder.vz.gay, go-blog.vz.gay, business.vz.gay
 #      - VZLIBRARY   -> library/books/comic/manga/science.vz.gay
 #      - VZFITHEALTH -> fit.vz.gay, health.vz.gay
-#      - VZAPP       -> app.vz.gay, play.vz.gay
-#    Note: `wonderplace` is external non-Cloudflare hosting and has no binding.
-#    Note: `ai.vz.gay` (`vzai-landingpage`) runs on Cloudflare Pages (static
-#          landing page + waitlist, not a Worker) and has no Service Binding.
-#    Note: `blog.vz.gay` (microfeed) & `search.vz.gay` are public-access services.
+#    Cloudflare Pages projects (no `[[services]]` binding; queried via HTTPS
+#    with X-VZ-Internal-Secret or optional read-only D1 instead):
+#      - `vzfiles` (files.vz.gay), `vzapp` (app/play.vz.gay), `vzads` (ads.vz.gay)
+#      - `vzai-landingpage` (ai.vz.gay), `searchgay` (search.vz.gay), `vz-gay`
+#    External non-Cloudflare hosting:
+#      - `wonderplace` (cPanel PHP/WoWonder, no Service Binding)
 # ==============================================================================
- [[services]]
- binding = "VZDESK"
- service = "vzdesk"
+[[services]]
+binding = "VZDESK"
+service = "vzdesk"
 
- [[services]]
- binding = "VZRTC"
- service = "vzrtc"
+[[services]]
+binding = "VZRTC"
+service = "vzrtc"
 
- [[services]]
- binding = "VZFILES"
- service = "vzfiles"
+# NOTE: `vzfiles` is a Cloudflare Pages project (not a Worker), so it cannot use [[services]].
+# `ecosystemAggregator.ts` queries `https://files.vz.gay/internal/v1/user-summary` via HTTPS
+# (or optional read-only D1 `SVC_FILES_DB` in Section 6).
+# [[services]]
+# binding = "VZFILES"
+# service = "vzfiles"
 
- [[services]]
- binding = "VZCONVERT"
- service = "vzconvert"
+[[services]]
+binding = "VZCONVERT"
+service = "vzconvert"
 
- [[services]]
- binding = "VZBUILDER"
- service = "vzbuilder"
+[[services]]
+binding = "VZBUILDER"
+service = "vzbuilder"
 
- [[services]]
- binding = "VZLIBRARY"
- service = "vzlibrary"
+[[services]]
+binding = "VZLIBRARY"
+service = "vzlibrary"
 
 # [[services]]
 # binding = "VZJOURNAL"
 # service = "vzjournal"
 
- [[services]]
- binding = "VZCULTURE"
- service = "vzculture"
+[[services]]
+binding = "VZCULTURE"
+service = "vzculture"
 
- [[services]]
- binding = "VZGREEN"
- service = "vzgreen"
+[[services]]
+binding = "VZGREEN"
+service = "vzgreen"
 
- [[services]]
- binding = "VZMENFESS"
- service = "vzmenfess"
+[[services]]
+binding = "VZMENFESS"
+service = "vzmenfess"
 
 # [[services]]
 # binding = "VZFORUM"
 # service = "vzforum"
 
- [[services]]
- binding = "VZFITHEALTH"
- service = "vzfithealth"
+[[services]]
+binding = "VZFITHEALTH"
+service = "vzfithealth"
 
- [[services]]
- binding = "VZTOUR"
- service = "vztour"
+[[services]]
+binding = "VZTOUR"
+service = "vztour"
 
- [[services]]
- binding = "VZGAMES"
- service = "vzgames"
+[[services]]
+binding = "VZGAMES"
+service = "vzgames"
 
- [[services]]
- binding = "VZAPP"
- service = "vzapp"
+# NOTE: `vzapp` is a Cloudflare Pages project (vzapp.pages.dev), not a Worker.
+# `ecosystemAggregator.ts` queries `https://app.vz.gay/internal/v1/user-summary` via HTTPS.
+# [[services]]
+# binding = "VZAPP"
+# service = "vzapp"
 
- [[services]]
- binding = "VZADS"
- service = "vzads"
+# NOTE: `vzads` is a Cloudflare Pages project (vzads.pages.dev), not a Worker.
+# `ecosystemAggregator.ts` queries `https://ads.vz.gay/internal/v1/user-summary` via HTTPS.
+# [[services]]
+# binding = "VZADS"
+# service = "vzads"
 
- [[services]]
- binding = "VZCODEPLACE"
- service = "vzcodeplace"
+[[services]]
+binding = "VZCODEPLACE"
+service = "vzcodeplace"
 
- [[services]]
- binding = "VZSUPPORT"
- service = "vzsupport"
+[[services]]
+binding = "VZSUPPORT"
+service = "vzsupport"
 
- [[services]]
- binding = "VZNURDB"
- service = "nurdb"
+# Uncomment after Worker `vznurdb` finishes OpenNext build (`npx opennextjs-cloudflare build`)
+# [[services]]
+# binding = "VZNURDB"
+# service = "vznurdb"
 
- [[services]]
- binding = "VZPROFILE"
- service = "vzprofile"
+[[services]]
+binding = "VZPROFILE"
+service = "vzprofile"
 
 # [[services]]
 # binding = "VZPAY"

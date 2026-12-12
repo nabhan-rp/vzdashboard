@@ -72,6 +72,176 @@ function getBillingDb(env: Env): CfD1Database {
   return env.BILLING_DB ?? env.DASHBOARD_DB;
 }
 
+let dashboardSchemaReady = false;
+let dashboardSchemaPromise: Promise<void> | null = null;
+let billingSchemaReady = false;
+let billingSchemaPromise: Promise<void> | null = null;
+
+async function ensureDashboardSchema(env: Env): Promise<void> {
+  if (dashboardSchemaReady) return;
+  if (!dashboardSchemaPromise) {
+    dashboardSchemaPromise = (async () => {
+      const ddlStatements = [
+        `CREATE TABLE IF NOT EXISTS dashboard_profiles (
+          owner_sub TEXT PRIMARY KEY,
+          legacy_auth0_sub TEXT DEFAULT NULL,
+          username TEXT NOT NULL UNIQUE,
+          vz_mail TEXT NOT NULL UNIQUE,
+          vz_mail_activated INTEGER NOT NULL DEFAULT 0,
+          vz_mail_activated_at TEXT DEFAULT NULL,
+          primary_email TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          first_name TEXT NOT NULL,
+          middle_name TEXT NOT NULL DEFAULT '',
+          last_name TEXT NOT NULL DEFAULT '',
+          birth_place TEXT NOT NULL DEFAULT '',
+          birth_date TEXT NOT NULL DEFAULT '',
+          gender TEXT NOT NULL DEFAULT 'prefer_not_to_say',
+          custom_gender TEXT NOT NULL DEFAULT '',
+          account_type TEXT NOT NULL DEFAULT 'personal',
+          avatar_r2_key TEXT DEFAULT NULL,
+          avatar_content_type TEXT DEFAULT NULL,
+          avatar_updated_at TEXT DEFAULT NULL,
+          one_time_username_eligible INTEGER NOT NULL DEFAULT 1,
+          one_time_username_claimed_at TEXT DEFAULT NULL,
+          preferred_locale TEXT NOT NULL DEFAULT 'id',
+          preferred_theme TEXT NOT NULL DEFAULT 'system',
+          deactivation_requested_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_dashboard_profiles_legacy_sub ON dashboard_profiles (legacy_auth0_sub)`,
+        `CREATE TABLE IF NOT EXISTS public_profile_settings (
+          owner_sub TEXT PRIMARY KEY,
+          public_slug TEXT NOT NULL UNIQUE,
+          visibility TEXT NOT NULL DEFAULT 'public',
+          allow_search_indexing INTEGER NOT NULL DEFAULT 1,
+          allow_verified_public_directory INTEGER NOT NULL DEFAULT 1,
+          headline TEXT NOT NULL DEFAULT '',
+          bio TEXT NOT NULL DEFAULT '',
+          location TEXT NOT NULL DEFAULT '',
+          website_url TEXT NOT NULL DEFAULT '',
+          show_avatar INTEGER NOT NULL DEFAULT 1,
+          show_bio INTEGER NOT NULL DEFAULT 1,
+          show_social_links INTEGER NOT NULL DEFAULT 1,
+          show_ecosystem_badges INTEGER NOT NULL DEFAULT 1,
+          show_vz_mail INTEGER NOT NULL DEFAULT 0,
+          show_birthday_mode TEXT NOT NULL DEFAULT 'hidden',
+          social_links_json TEXT NOT NULL DEFAULT '[]',
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_public_profile_slug ON public_profile_settings (public_slug)`,
+        `CREATE TABLE IF NOT EXISTS profile_slug_tombstones (
+          slug TEXT PRIMARY KEY,
+          owner_sub TEXT NOT NULL,
+          replaced_by_slug TEXT DEFAULT NULL,
+          reason TEXT NOT NULL DEFAULT 'renamed',
+          retired_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_slug_tombstones_owner ON profile_slug_tombstones (owner_sub, retired_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS user_device_sessions (
+          id TEXT PRIMARY KEY,
+          owner_sub TEXT NOT NULL,
+          device_name TEXT NOT NULL,
+          device_type TEXT NOT NULL DEFAULT 'desktop',
+          browser_os TEXT NOT NULL,
+          location_label TEXT NOT NULL DEFAULT '',
+          ip_masked TEXT NOT NULL DEFAULT '',
+          is_current INTEGER NOT NULL DEFAULT 0,
+          revoked INTEGER NOT NULL DEFAULT 0,
+          last_active_at TEXT NOT NULL DEFAULT (datetime('now')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_device_sessions_user ON user_device_sessions (owner_sub, revoked, last_active_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS user_connected_apps (
+          id TEXT PRIMARY KEY,
+          owner_sub TEXT NOT NULL,
+          client_id TEXT NOT NULL,
+          app_name TEXT NOT NULL,
+          app_domain TEXT NOT NULL,
+          app_category TEXT NOT NULL DEFAULT 'ecosystem',
+          scopes_json TEXT NOT NULL DEFAULT '[]',
+          granted_at TEXT NOT NULL DEFAULT (datetime('now')),
+          last_used_at TEXT NOT NULL DEFAULT (datetime('now')),
+          revoked_at TEXT DEFAULT NULL,
+          UNIQUE (owner_sub, client_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_connected_apps_user ON user_connected_apps (owner_sub, app_category)`,
+        `CREATE TABLE IF NOT EXISTS dashboard_activity_logs (
+          id TEXT PRIMARY KEY,
+          owner_sub TEXT NOT NULL,
+          action_type TEXT NOT NULL,
+          summary_id TEXT NOT NULL,
+          summary_en TEXT NOT NULL,
+          device_label TEXT NOT NULL DEFAULT '',
+          location_label TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_activity_logs_user ON dashboard_activity_logs (owner_sub, created_at DESC)`,
+      ];
+      for (const sql of ddlStatements) {
+        await env.DASHBOARD_DB.prepare(sql).run();
+      }
+      // Safe column upgrades for pre-existing dashboard_profiles tables
+      for (const alterSql of [
+        `ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated_at TEXT DEFAULT NULL`,
+      ]) {
+        try {
+          await env.DASHBOARD_DB.prepare(alterSql).run();
+        } catch {
+          // Column already exists
+        }
+      }
+      dashboardSchemaReady = true;
+    })().catch((err) => {
+      dashboardSchemaPromise = null;
+      throw err;
+    });
+  }
+  await dashboardSchemaPromise;
+}
+
+async function ensureBillingSchema(env: Env): Promise<void> {
+  if (billingSchemaReady) return;
+  if (!billingSchemaPromise) {
+    billingSchemaPromise = (async () => {
+      const db = getBillingDb(env);
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS user_billing_profiles (
+            owner_sub TEXT PRIMARY KEY,
+            company_name TEXT NOT NULL DEFAULT '',
+            address_line1 TEXT NOT NULL DEFAULT '',
+            address_line2 TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT '',
+            state_province TEXT NOT NULL DEFAULT '',
+            postal_code TEXT NOT NULL DEFAULT '',
+            country_code TEXT NOT NULL DEFAULT 'ID',
+            billing_phone TEXT NOT NULL DEFAULT '',
+            tax_id TEXT NOT NULL DEFAULT '',
+            preferred_currency TEXT NOT NULL DEFAULT 'IDR',
+            paperless_receipt_default INTEGER NOT NULL DEFAULT 1,
+            auto_renew_default INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )`
+        )
+        .run();
+      await db
+        .prepare(
+          `CREATE INDEX IF NOT EXISTS idx_billing_profiles_updated_at ON user_billing_profiles (updated_at DESC)`
+        )
+        .run();
+      billingSchemaReady = true;
+    })().catch((err) => {
+      billingSchemaPromise = null;
+      throw err;
+    });
+  }
+  await billingSchemaPromise;
+}
+
 interface DashboardSession {
   ownerSub: string;
   username: string;
@@ -215,16 +385,22 @@ async function logActivity(
   summaryEn: string,
   request: Request
 ): Promise<void> {
-  const ua = (request.headers.get('User-Agent') || 'Browser').slice(0, 80);
-  await env.DASHBOARD_DB.prepare(
-    `INSERT INTO dashboard_activity_logs (id, owner_sub, action_type, summary_id, summary_en, device_label, location_label)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(`act_${randomToken(8)}`, ownerSub, actionType, summaryId, summaryEn, ua, 'Indonesia')
-    .run();
+  try {
+    await ensureDashboardSchema(env);
+    const ua = (request.headers.get('User-Agent') || 'Browser').slice(0, 80);
+    await env.DASHBOARD_DB.prepare(
+      `INSERT INTO dashboard_activity_logs (id, owner_sub, action_type, summary_id, summary_en, device_label, location_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(`act_${randomToken(8)}`, ownerSub, actionType, summaryId, summaryEn, ua, 'Indonesia')
+      .run();
+  } catch (err) {
+    console.error('[vzdashboard] logActivity failed:', err);
+  }
 }
 
 async function loadFullDashboardUser(env: Env, session: DashboardSession) {
+  await Promise.all([ensureDashboardSchema(env), ensureBillingSchema(env)]);
   const profile = await env.DASHBOARD_DB.prepare(
     `SELECT * FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
   )
@@ -499,6 +675,7 @@ export default {
       if (!env.INTERNAL_RPC_SECRET || !constantTimeEqual(provided, env.INTERNAL_RPC_SECRET)) {
         return json({ ok: false, error: 'FORBIDDEN' }, 403);
       }
+      await Promise.all([ensureDashboardSchema(env), ensureBillingSchema(env)]);
 
       if (path === '/internal/v1/profile/public' && request.method === 'POST') {
         const body = (await request.json()) as { slug?: string };
@@ -665,164 +842,199 @@ export default {
     }
 
     if (path === '/auth/callback' && request.method === 'GET') {
-      const code = url.searchParams.get('code');
-      const state = url.searchParams.get('state');
-      if (!code || !state) {
-        return Response.redirect(`${url.origin}/?auth_error=missing_code`, 302);
-      }
-      const pkceRaw = await env.DASHBOARD_KV.get(`oidc_pkce:${state}`);
-      await env.DASHBOARD_KV.delete(`oidc_pkce:${state}`);
-      if (!pkceRaw) {
-        return Response.redirect(`${url.origin}/?auth_error=state_expired`, 302);
-      }
-      const pkce = JSON.parse(pkceRaw) as { codeVerifier: string; redirectUri: string };
+      try {
+        const code = url.searchParams.get('code');
+        const state = url.searchParams.get('state');
+        if (!code || !state) {
+          return Response.redirect(`${url.origin}/?auth_error=missing_code`, 302);
+        }
+        const pkceRaw = await env.DASHBOARD_KV.get(`oidc_pkce:${state}`);
+        await env.DASHBOARD_KV.delete(`oidc_pkce:${state}`);
+        if (!pkceRaw) {
+          return Response.redirect(`${url.origin}/?auth_error=state_expired`, 302);
+        }
+        const pkce = JSON.parse(pkceRaw) as { codeVerifier: string; redirectUri: string };
 
-      const tokenEndpoint = env.VZACCOUNTS
-        ? 'https://vzaccounts.internal/oauth/token'
-        : `${accountsIssuer}/oauth/token`;
-      const fetcher = env.VZACCOUNTS ? env.VZACCOUNTS.fetch.bind(env.VZACCOUNTS) : fetch;
+        const tokenEndpoint = env.VZACCOUNTS
+          ? 'https://vzaccounts.internal/oauth/token'
+          : `${accountsIssuer}/oauth/token`;
+        const fetcher = env.VZACCOUNTS ? env.VZACCOUNTS.fetch.bind(env.VZACCOUNTS) : fetch;
 
-      const tokenResp = await fetcher(tokenEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          grant_type: 'authorization_code',
-          client_id: clientId,
-          code,
-          redirect_uri: pkce.redirectUri,
-          code_verifier: pkce.codeVerifier,
-        }),
-      });
-      if (!tokenResp.ok) {
-        return Response.redirect(`${url.origin}/?auth_error=token_exchange_failed`, 302);
-      }
-      const tokenData = (await tokenResp.json()) as { access_token?: string };
-      if (!tokenData.access_token) {
-        return Response.redirect(`${url.origin}/?auth_error=invalid_token`, 302);
-      }
+        const tokenResp = await fetcher(tokenEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grant_type: 'authorization_code',
+            client_id: clientId,
+            code,
+            redirect_uri: pkce.redirectUri,
+            code_verifier: pkce.codeVerifier,
+          }),
+        });
+        if (!tokenResp.ok) {
+          const errText = await tokenResp.text().catch(() => '');
+          console.error('[vzdashboard] token exchange failed:', tokenResp.status, errText);
+          return Response.redirect(`${url.origin}/?auth_error=token_exchange_failed`, 302);
+        }
+        const tokenData = (await tokenResp.json()) as { access_token?: string };
+        if (!tokenData.access_token) {
+          return Response.redirect(`${url.origin}/?auth_error=invalid_token`, 302);
+        }
 
-      const userinfoEndpoint = env.VZACCOUNTS
-        ? 'https://vzaccounts.internal/oauth/userinfo'
-        : `${accountsIssuer}/oauth/userinfo`;
-      const uiResp = await fetcher(userinfoEndpoint, {
-        headers: { Authorization: `Bearer ${tokenData.access_token}` },
-      });
-      if (!uiResp.ok) {
-        return Response.redirect(`${url.origin}/?auth_error=userinfo_failed`, 302);
-      }
-      const claims = (await uiResp.json()) as {
-        sub: string;
-        preferred_username: string;
-        vz_mail: string;
-        vz_mail_activated?: boolean;
-        one_time_username_eligible?: boolean;
-        email: string;
-        name?: string;
-        given_name?: string;
-        middle_name?: string;
-        family_name?: string;
-        birthdate?: string;
-        gender?: string;
-      };
+        const userinfoEndpoint = env.VZACCOUNTS
+          ? 'https://vzaccounts.internal/oauth/userinfo'
+          : `${accountsIssuer}/oauth/userinfo`;
+        const uiResp = await fetcher(userinfoEndpoint, {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        });
+        if (!uiResp.ok) {
+          const errText = await uiResp.text().catch(() => '');
+          console.error('[vzdashboard] userinfo failed:', uiResp.status, errText);
+          return Response.redirect(`${url.origin}/?auth_error=userinfo_failed`, 302);
+        }
+        const claims = (await uiResp.json()) as {
+          sub?: string;
+          preferred_username?: string;
+          vz_mail?: string;
+          vz_mail_activated?: boolean;
+          one_time_username_eligible?: boolean;
+          email?: string;
+          name?: string;
+          given_name?: string;
+          middle_name?: string;
+          family_name?: string;
+          birthdate?: string;
+          gender?: string;
+        };
 
-      const vzMailActivatedInt = claims.vz_mail_activated ? 1 : 0;
-      const oneTimeEligibleInt = claims.one_time_username_eligible ? 1 : 0;
+        if (!claims.sub) {
+          return Response.redirect(`${url.origin}/?auth_error=invalid_userinfo`, 302);
+        }
 
-      // Upsert dashboard profile & default public profile settings keyed by permanent owner_sub
-      await env.DASHBOARD_DB.prepare(
-        `INSERT INTO dashboard_profiles (
-          owner_sub, username, vz_mail, vz_mail_activated, vz_mail_activated_at,
-          one_time_username_eligible, primary_email, display_name,
-          first_name, middle_name, last_name, birth_date, gender
-        ) VALUES (?, ?, ?, ?, CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(owner_sub) DO UPDATE SET
-          username = excluded.username,
-          vz_mail = excluded.vz_mail,
-          vz_mail_activated = excluded.vz_mail_activated,
-          vz_mail_activated_at = CASE
-            WHEN excluded.vz_mail_activated = 1 THEN COALESCE(dashboard_profiles.vz_mail_activated_at, CURRENT_TIMESTAMP)
-            ELSE dashboard_profiles.vz_mail_activated_at
-          END,
-          one_time_username_eligible = excluded.one_time_username_eligible,
-          primary_email = excluded.primary_email,
-          updated_at = CURRENT_TIMESTAMP`
-      )
-        .bind(
-          claims.sub,
-          claims.preferred_username,
-          claims.vz_mail || `${claims.preferred_username}@imy.li`,
-          vzMailActivatedInt,
-          vzMailActivatedInt,
-          oneTimeEligibleInt,
-          claims.email,
-          claims.name || claims.preferred_username,
-          claims.given_name || claims.preferred_username,
-          claims.middle_name || null,
-          claims.family_name || null,
-          claims.birthdate || '2000-01-01',
-          claims.gender || 'prefer_not_to_say'
+        const resolvedUsername = (
+          claims.preferred_username ||
+          (claims.email ? claims.email.split('@')[0] : '') ||
+          claims.sub
+        ).trim();
+        const resolvedVzMail = (claims.vz_mail || `${resolvedUsername}@imy.li`).trim();
+        const resolvedPrimaryEmail = (claims.email || resolvedVzMail).trim();
+        const resolvedFirstName = (claims.given_name || claims.name || resolvedUsername).trim();
+        const resolvedMiddleName = (claims.middle_name || '').trim();
+        const resolvedLastName = (claims.family_name || '').trim();
+        const resolvedDisplayName = (
+          claims.name ||
+          [resolvedFirstName, resolvedMiddleName, resolvedLastName].filter(Boolean).join(' ') ||
+          resolvedUsername
+        ).trim();
+        const resolvedBirthDate = (claims.birthdate || '2000-01-01').trim();
+        const resolvedGender = (claims.gender || 'prefer_not_to_say').trim();
+
+        const vzMailActivatedInt = claims.vz_mail_activated ? 1 : 0;
+        const oneTimeEligibleInt = claims.one_time_username_eligible ? 1 : 0;
+
+        await Promise.all([ensureDashboardSchema(env), ensureBillingSchema(env)]);
+
+        // Upsert dashboard profile & default public profile settings keyed by permanent owner_sub
+        await env.DASHBOARD_DB.prepare(
+          `INSERT INTO dashboard_profiles (
+            owner_sub, username, vz_mail, vz_mail_activated, vz_mail_activated_at,
+            one_time_username_eligible, primary_email, display_name,
+            first_name, middle_name, last_name, birth_date, gender
+          ) VALUES (?, ?, ?, ?, CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(owner_sub) DO UPDATE SET
+            username = excluded.username,
+            vz_mail = excluded.vz_mail,
+            vz_mail_activated = excluded.vz_mail_activated,
+            vz_mail_activated_at = CASE
+              WHEN excluded.vz_mail_activated = 1 THEN COALESCE(dashboard_profiles.vz_mail_activated_at, CURRENT_TIMESTAMP)
+              ELSE dashboard_profiles.vz_mail_activated_at
+            END,
+            one_time_username_eligible = excluded.one_time_username_eligible,
+            primary_email = excluded.primary_email,
+            updated_at = CURRENT_TIMESTAMP`
         )
-        .run();
+          .bind(
+            claims.sub,
+            resolvedUsername,
+            resolvedVzMail,
+            vzMailActivatedInt,
+            vzMailActivatedInt,
+            oneTimeEligibleInt,
+            resolvedPrimaryEmail,
+            resolvedDisplayName,
+            resolvedFirstName,
+            resolvedMiddleName,
+            resolvedLastName,
+            resolvedBirthDate,
+            resolvedGender
+          )
+          .run();
 
-      await env.DASHBOARD_DB.prepare(
-        `INSERT OR IGNORE INTO public_profile_settings (owner_sub, public_slug) VALUES (?, ?)`
-      )
-        .bind(claims.sub, claims.preferred_username)
-        .run();
-
-      const deviceSessionId = `dev_${randomToken(10)}`;
-      const ua = (request.headers.get('User-Agent') || 'Web Browser').slice(0, 80);
-      await env.DASHBOARD_DB.prepare(
-        `INSERT INTO user_device_sessions (id, owner_sub, device_name, device_type, browser_os, location_label, ip_masked, is_current)
-         VALUES (?, ?, ?, 'desktop', ?, 'Indonesia', '•••.•••.•••', 1)`
-      )
-        .bind(deviceSessionId, claims.sub, 'Perangkat Web', ua)
-        .run();
-
-      const sessionToken = randomToken(32);
-      const sessionPayload: DashboardSession = {
-        ownerSub: claims.sub,
-        username: claims.preferred_username,
-        vzMail: claims.vz_mail || `${claims.preferred_username}@imy.li`,
-        primaryEmail: claims.email,
-        sessionId: deviceSessionId,
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 14,
-      };
-      await env.DASHBOARD_KV.put(
-        `dash_sess:${await sha256Hex(sessionToken)}`,
-        JSON.stringify(sessionPayload),
-        { expirationTtl: 60 * 60 * 24 * 14 }
-      );
-
-      ctx.waitUntil(
-        logActivity(
-          env,
-          claims.sub,
-          'sign_in',
-          'Masuk ke dasbor Akun VZ',
-          'Signed in to VZ Account dashboard',
-          request
+        await env.DASHBOARD_DB.prepare(
+          `INSERT OR IGNORE INTO public_profile_settings (owner_sub, public_slug) VALUES (?, ?)`
         )
-      );
+          .bind(claims.sub, resolvedUsername)
+          .run();
 
-      return new Response(null, {
-        status: 302,
-        headers: {
-          Location: `${url.origin}/`,
-          'Set-Cookie': buildSessionCookie(sessionToken),
-          ...SECURITY_HEADERS,
-        },
-      });
+        const deviceSessionId = `dev_${randomToken(10)}`;
+        const ua = (request.headers.get('User-Agent') || 'Web Browser').slice(0, 80);
+        await env.DASHBOARD_DB.prepare(
+          `INSERT INTO user_device_sessions (id, owner_sub, device_name, device_type, browser_os, location_label, ip_masked, is_current)
+           VALUES (?, ?, ?, 'desktop', ?, 'Indonesia', '•••.•••.•••', 1)`
+        )
+          .bind(deviceSessionId, claims.sub, 'Perangkat Web', ua)
+          .run();
+
+        const sessionToken = randomToken(32);
+        const sessionPayload: DashboardSession = {
+          ownerSub: claims.sub,
+          username: resolvedUsername,
+          vzMail: resolvedVzMail,
+          primaryEmail: resolvedPrimaryEmail,
+          sessionId: deviceSessionId,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 14,
+        };
+        await env.DASHBOARD_KV.put(
+          `dash_sess:${await sha256Hex(sessionToken)}`,
+          JSON.stringify(sessionPayload),
+          { expirationTtl: 60 * 60 * 24 * 14 }
+        );
+
+        ctx.waitUntil(
+          logActivity(
+            env,
+            claims.sub,
+            'sign_in',
+            'Masuk ke dasbor Akun VZ',
+            'Signed in to VZ Account dashboard',
+            request
+          )
+        );
+
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `${url.origin}/`,
+            'Set-Cookie': buildSessionCookie(sessionToken),
+            ...SECURITY_HEADERS,
+          },
+        });
+      } catch (err) {
+        console.error('[vzdashboard] /auth/callback unhandled error:', err);
+        return Response.redirect(`${url.origin}/?auth_error=callback_failed`, 302);
+      }
     }
 
     // ------------------------------------------------------------------------
     // 4. Authenticated Dashboard API (`/api/dashboard/*`)
     // ------------------------------------------------------------------------
     if (path.startsWith('/api/dashboard/')) {
-      if (!isSameOriginMutationAllowed(request, url)) {
-        return json({ ok: false, error: 'FORBIDDEN' }, 403);
-      }
+      try {
+        if (!isSameOriginMutationAllowed(request, url)) {
+          return json({ ok: false, error: 'FORBIDDEN' }, 403);
+        }
+        await ensureDashboardSchema(env);
 
       if (path === '/api/dashboard/me' && request.method === 'GET') {
         const session = await getSession(env, request);
@@ -861,15 +1073,16 @@ export default {
       }
 
       if (path === '/api/dashboard/profile' && request.method === 'PATCH') {
+        await ensureDashboardSchema(env);
         const body = (await request.json()) as Record<string, unknown>;
         const firstName = String(body.firstName ?? '').trim().slice(0, 64);
         if (!firstName) return json({ ok: false, error: 'FIRST_NAME_REQUIRED' }, 400);
-        const middleName = String(body.middleName ?? '').trim().slice(0, 64) || null;
-        const lastName = String(body.lastName ?? '').trim().slice(0, 64) || null;
+        const middleName = String(body.middleName ?? '').trim().slice(0, 64);
+        const lastName = String(body.lastName ?? '').trim().slice(0, 64);
         const displayName =
           String(body.displayName ?? '').trim().slice(0, 80) ||
           [firstName, middleName, lastName].filter(Boolean).join(' ');
-        const birthPlace = String(body.birthPlace ?? '').trim().slice(0, 80) || null;
+        const birthPlace = String(body.birthPlace ?? '').trim().slice(0, 80);
         let birthDate = String(body.birthDate ?? '').trim();
         if (birthDate) {
           const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate);
@@ -883,7 +1096,7 @@ export default {
             ? body.gender
             : 'prefer_not_to_say';
         const customGender =
-          gender === 'custom' ? String(body.customGender ?? '').trim().slice(0, 64) || null : null;
+          gender === 'custom' ? String(body.customGender ?? '').trim().slice(0, 64) : '';
         const accountType =
           body.accountType === 'organization' || body.accountType === 'business'
             ? body.accountType
@@ -1107,6 +1320,7 @@ export default {
       }
 
       if (path === '/api/dashboard/billing' && request.method === 'PUT') {
+        await Promise.all([ensureDashboardSchema(env), ensureBillingSchema(env)]);
         const body = (await request.json()) as Record<string, unknown>;
         const check = validateBillingProfile(body);
         if (!check.valid) {
@@ -1158,6 +1372,7 @@ export default {
       }
 
       if (path === '/api/dashboard/services/overview' && request.method === 'GET') {
+        await Promise.all([ensureDashboardSchema(env), ensureBillingSchema(env)]);
         const profile = await env.DASHBOARD_DB.prepare(
           `SELECT legacy_auth0_sub, vz_mail, vz_mail_activated, primary_email FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
         )
@@ -1428,7 +1643,11 @@ export default {
       ];
       void (null as OAuthSocialProvider | null);
 
-      return json({ ok: false, error: 'NOT_FOUND' }, 404);
+        return json({ ok: false, error: 'NOT_FOUND' }, 404);
+      } catch (err) {
+        console.error('[vzdashboard] /api/dashboard unhandled error:', path, err);
+        return json({ ok: false, error: 'INTERNAL_ERROR' }, 500);
+      }
     }
 
     // ------------------------------------------------------------------------
@@ -1447,8 +1666,13 @@ export default {
   },
 
   async scheduled(_controller: CfScheduledController, env: Env): Promise<void> {
-    await env.DASHBOARD_DB.prepare(
-      `DELETE FROM dashboard_activity_logs WHERE created_at < datetime('now', '-90 days')`
-    ).run();
+    try {
+      await ensureDashboardSchema(env);
+      await env.DASHBOARD_DB.prepare(
+        `DELETE FROM dashboard_activity_logs WHERE created_at < datetime('now', '-90 days')`
+      ).run();
+    } catch (err) {
+      console.error('[vzdashboard] scheduled cleanup error:', err);
+    }
   },
 };
