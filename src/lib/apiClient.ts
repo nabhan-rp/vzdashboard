@@ -278,6 +278,9 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     SOCIAL_UNLINK_NOT_SUPPORTED: 'Pemutusan tautan akun pihak ketiga belum diaktifkan di layanan identitas utama.',
     CANNOT_REVOKE_CURRENT_SESSION: 'Gunakan tombol Keluar di menu profil untuk mengakhiri sesi saat ini.',
     CONFIRMATION_MISMATCH: 'Ketik nama pengguna Anda secara persis untuk mengonfirmasi.',
+    EMAIL_SERVICE_UNAVAILABLE: 'Layanan pengiriman email notifikasi belum aktif pada lingkungan ini.',
+    EMAIL_RATE_LIMITED: 'Batas pengiriman email uji coba tercapai. Coba lagi dalam 10 menit.',
+    EMAIL_SEND_FAILED: 'Email notifikasi gagal dikirim. Silakan coba lagi sebentar.',
     DEFAULT: 'Terjadi kendala saat menyimpan perubahan. Silakan coba lagi.',
   },
   en: {
@@ -325,6 +328,9 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     SOCIAL_UNLINK_NOT_SUPPORTED: 'Unlinking third-party accounts is not yet enabled on the primary identity service.',
     CANNOT_REVOKE_CURRENT_SESSION: 'Use Sign out in the profile menu to end your current session.',
     CONFIRMATION_MISMATCH: 'Type your exact username to confirm.',
+    EMAIL_SERVICE_UNAVAILABLE: 'Notification email delivery is not enabled in this environment yet.',
+    EMAIL_RATE_LIMITED: 'Test email limit reached. Please try again in 10 minutes.',
+    EMAIL_SEND_FAILED: 'Could not deliver the notification email. Please try again shortly.',
     DEFAULT: 'Something went wrong while saving changes. Please try again.',
   },
 };

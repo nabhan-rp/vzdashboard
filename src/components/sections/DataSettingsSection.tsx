@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Download } from 'lucide-react';
+import { AlertTriangle, Download, Mail, Send } from 'lucide-react';
 import { apiRequest, translateError, type DashboardUser } from '../../lib/apiClient';
 import type { ThemePreference } from '../../lib/dashboardCore';
+import type { NotificationCategory } from '../../lib/emailNotifications';
 import { DICTIONARY, type Locale } from '../../lib/i18n';
 import {
   DangerButton,
@@ -42,6 +43,39 @@ export function DataSettingsSection({
   const [confirmUsername, setConfirmUsername] = useState('');
   const [deactivateError, setDeactivateError] = useState('');
   const [deactivating, setDeactivating] = useState(false);
+
+  // Official email notification verification
+  const [testCategory, setTestCategory] = useState<NotificationCategory>('info');
+  const [sendingTest, setSendingTest] = useState(false);
+
+  async function handleSendTestEmail() {
+    setError('');
+    setNotice('');
+    setSendingTest(true);
+    try {
+      const resp = await apiRequest<{
+        sentFrom?: string;
+        sentTo?: string;
+        category?: string;
+      }>('/api/dashboard/notifications/test', {
+        method: 'POST',
+        body: { category: testCategory },
+      });
+      if (!resp.ok) {
+        setError(translateError(resp.data.error, locale));
+        return;
+      }
+      const fromAddr = resp.data.sentFrom || `${testCategory}@noreply.vz.gay`;
+      const toAddr = resp.data.sentTo || user.primaryEmail;
+      setNotice(
+        locale === 'id'
+          ? `Email uji coba dari ${fromAddr} berhasil dikirim ke ${toAddr}.`
+          : `Test email from ${fromAddr} was sent to ${toAddr}.`
+      );
+    } finally {
+      setSendingTest(false);
+    }
+  }
 
   async function handleExportData() {
     setError('');
@@ -171,6 +205,98 @@ export function DataSettingsSection({
             ]}
             onChange={(e) => onChangeThemePreference(e.target.value as ThemePreference)}
           />
+        </div>
+      </SectionCard>
+
+      {/* 2b. Official Email Notifications (@noreply.vz.gay) */}
+      <SectionCard
+        title={locale === 'id' ? 'Notifikasi email resmi' : 'Official email notifications'}
+        subtitle={
+          locale === 'id'
+            ? `Pemberitahuan otomatis Akun VZ dikirim ke ${user.primaryEmail} dari alamat resmi @noreply.vz.gay.`
+            : `Automated VZ Account alerts are sent to ${user.primaryEmail} from official @noreply.vz.gay addresses.`
+        }
+      >
+        <div className="divide-y divide-[#E8EAED] border-t border-[#E8EAED] dark:divide-[#2A303B] dark:border-[#2A303B]">
+          {[
+            {
+              address: 'security@noreply.vz.gay',
+              titleId: 'Peringatan keamanan & perangkat',
+              titleEn: 'Security & device alerts',
+              descId: 'Login baru, perubahan kata sandi, tautan akun, dan pencabutan sesi perangkat.',
+              descEn: 'New sign-ins, password changes, linked accounts, and device sign-outs.',
+            },
+            {
+              address: 'info@noreply.vz.gay',
+              titleId: 'Informasi akun & VZ Mail',
+              titleEn: 'Account info & VZ Mail',
+              descId: 'Pembaruan info pribadi, klaim nama pengguna permanen, dan aktivasi VZ Mail.',
+              descEn: 'Personal info updates, permanent username claim, and VZ Mail activation.',
+            },
+            {
+              address: 'billing@noreply.vz.gay',
+              titleId: 'Penagihan & faktur VZ Pay',
+              titleEn: 'VZ Pay billing & receipts',
+              descId: 'Pembaruan profil penagihan serta struk dan faktur digital VZ Pay.',
+              descEn: 'Billing profile updates and VZ Pay digital receipts and invoices.',
+            },
+            {
+              address: 'privacy@noreply.vz.gay',
+              titleId: 'Privasi & salinan data',
+              titleEn: 'Privacy & data exports',
+              descId: 'Perubahan profil publik serta konfirmasi pengunduhan salinan data.',
+              descEn: 'Public profile updates and personal data export confirmations.',
+            },
+          ].map((item) => (
+            <div
+              key={item.address}
+              className="flex flex-col gap-1 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-3">
+                <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+                <div>
+                  <p className="text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                    {locale === 'id' ? item.titleId : item.titleEn}
+                  </p>
+                  <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                    {locale === 'id' ? item.descId : item.descEn}
+                  </p>
+                </div>
+              </div>
+              <span className="pl-7 font-mono text-xs text-[#444746] dark:text-[#C4C7C5] sm:pl-0">
+                {item.address}
+              </span>
+            </div>
+          ))}
+
+          <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="w-full sm:max-w-[260px]">
+              <FloatingSelect
+                label={locale === 'id' ? 'Pengirim uji coba' : 'Test sender'}
+                value={testCategory}
+                options={[
+                  { value: 'info', label: 'info@noreply.vz.gay' },
+                  { value: 'security', label: 'security@noreply.vz.gay' },
+                  { value: 'billing', label: 'billing@noreply.vz.gay' },
+                  { value: 'privacy', label: 'privacy@noreply.vz.gay' },
+                  { value: 'account', label: 'account@noreply.vz.gay' },
+                ]}
+                onChange={(e) => setTestCategory(e.target.value as NotificationCategory)}
+              />
+            </div>
+            <SecondaryButton disabled={sendingTest} onClick={handleSendTestEmail}>
+              <Send className="h-4 w-4" />
+              <span>
+                {sendingTest
+                  ? locale === 'id'
+                    ? 'Mengirim...'
+                    : 'Sending...'
+                  : locale === 'id'
+                  ? 'Kirim email uji coba'
+                  : 'Send test email'}
+              </span>
+            </SecondaryButton>
+          </div>
         </div>
       </SectionCard>
 

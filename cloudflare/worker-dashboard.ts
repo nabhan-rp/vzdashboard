@@ -16,6 +16,7 @@ import type {
   CfKVNamespace,
   CfR2Bucket,
   CfScheduledController,
+  CfSendEmail,
 } from './cf-types.d.ts';
 import {
   buildTotpOtpauthUri,
@@ -53,6 +54,17 @@ import {
   buildPlatformCatalogPayload,
   type EcosystemAggregatorEnv,
 } from './ecosystemAggregator.ts';
+import {
+  buildBillingUpdatedEmail,
+  buildNotificationEmail,
+  buildTestNotificationEmail,
+  isValidNotificationRecipient,
+  resolveNotificationSender,
+  type NotificationCategory,
+  type NotificationEmailMessage,
+  type NotificationEventInput,
+  type NotificationLocale,
+} from '../src/lib/emailNotifications.ts';
 
 interface Env extends EcosystemAggregatorEnv {
   ASSETS: CfFetcher;
@@ -60,12 +72,19 @@ interface Env extends EcosystemAggregatorEnv {
   BILLING_DB?: CfD1Database;
   DASHBOARD_KV: CfKVNamespace;
   AVATARS_R2?: CfR2Bucket;
+  SEND_EMAIL?: CfSendEmail;
   VZACCOUNTS?: CfFetcher;
   APP_URL?: string;
   VZ_ACCOUNTS_ISSUER?: string;
   VZ_OIDC_CLIENT_ID?: string;
   VZ_OIDC_REDIRECT_URI?: string;
   VZ_OIDC_SCOPE?: string;
+  MAIL_FROM_SECURITY?: string;
+  MAIL_FROM_INFO?: string;
+  MAIL_FROM_BILLING?: string;
+  MAIL_FROM_PRIVACY?: string;
+  MAIL_FROM_ACCOUNT?: string;
+  MAIL_FROM?: string;
   SESSION_SECRET?: string;
   INTERNAL_RPC_SECRET?: string;
 }
@@ -399,6 +418,82 @@ async function logActivity(
   } catch (err) {
     console.error('[vzdashboard] logActivity failed:', err);
   }
+}
+
+async function dispatchCfEmail(
+  env: Env,
+  message: NotificationEmailMessage | null
+): Promise<{ sent: boolean; reason?: 'UNAVAILABLE' | 'INVALID_RECIPIENT' | 'SEND_FAILED' }> {
+  if (!message) return { sent: false, reason: 'INVALID_RECIPIENT' };
+  if (!env.SEND_EMAIL) return { sent: false, reason: 'UNAVAILABLE' };
+  try {
+    await env.SEND_EMAIL.send({
+      from: message.from,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    });
+    return { sent: true };
+  } catch (err) {
+    console.error('[vzdashboard] SEND_EMAIL failed:', message.category, message.from, err);
+    return { sent: false, reason: 'SEND_FAILED' };
+  }
+}
+
+async function getNotificationRecipientContext(
+  env: Env,
+  session: DashboardSession
+): Promise<{ to: string; displayName: string; username: string; locale: NotificationLocale }> {
+  try {
+    const row = await env.DASHBOARD_DB.prepare(
+      `SELECT primary_email, display_name, username, preferred_locale FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+    )
+      .bind(session.ownerSub)
+      .first<{
+        primary_email: string | null;
+        display_name: string | null;
+        username: string | null;
+        preferred_locale: string | null;
+      }>();
+    return {
+      to: (row?.primary_email || session.primaryEmail || '').trim(),
+      displayName: (row?.display_name || row?.username || session.username || '').trim(),
+      username: (row?.username || session.username || '').trim(),
+      locale: row?.preferred_locale === 'en' ? 'en' : 'id',
+    };
+  } catch {
+    return {
+      to: (session.primaryEmail || '').trim(),
+      displayName: (session.username || '').trim(),
+      username: (session.username || '').trim(),
+      locale: 'id',
+    };
+  }
+}
+
+function queueUserNotificationEmail(
+  ctx: CfExecutionContext,
+  env: Env,
+  session: DashboardSession,
+  input: Omit<NotificationEventInput, 'to' | 'locale' | 'displayName' | 'username' | 'env'>
+): void {
+  if (!env.SEND_EMAIL) return;
+  ctx.waitUntil(
+    (async () => {
+      const recipient = await getNotificationRecipientContext(env, session);
+      if (!isValidNotificationRecipient(recipient.to)) return;
+      const msg = buildNotificationEmail({
+        ...input,
+        to: recipient.to,
+        locale: recipient.locale,
+        displayName: recipient.displayName,
+        username: recipient.username,
+        env,
+      });
+      await dispatchCfEmail(env, msg);
+    })()
+  );
 }
 
 async function loadFullDashboardUser(env: Env, session: DashboardSession) {
@@ -797,6 +892,75 @@ export default {
         });
       }
 
+      if (path === '/internal/v1/notifications/email' && request.method === 'POST') {
+        const body = (await request.json()) as {
+          category?: string;
+          to?: string;
+          locale?: string;
+          displayName?: string;
+          username?: string;
+          titleId?: string;
+          titleEn?: string;
+          bodyId?: string;
+          bodyEn?: string;
+          details?: Array<{ labelId: string; labelEn: string; value: string }>;
+          ctaLabelId?: string;
+          ctaLabelEn?: string;
+          ctaUrl?: string;
+          securityTip?: boolean;
+        };
+        const validCategories: NotificationCategory[] = ['security', 'info', 'billing', 'privacy', 'account'];
+        const category = validCategories.includes(body.category as NotificationCategory)
+          ? (body.category as NotificationCategory)
+          : 'info';
+        if (!isValidNotificationRecipient(body.to)) {
+          return json({ ok: false, error: 'INVALID_EMAIL' }, 400);
+        }
+        const titleId = String(body.titleId ?? body.titleEn ?? '').trim().slice(0, 140);
+        const titleEn = String(body.titleEn ?? body.titleId ?? '').trim().slice(0, 140);
+        const bodyId = String(body.bodyId ?? body.bodyEn ?? '').trim().slice(0, 2000);
+        const bodyEn = String(body.bodyEn ?? body.bodyId ?? '').trim().slice(0, 2000);
+        if (!titleId || !bodyId) {
+          return json({ ok: false, error: 'EMPTY' }, 400);
+        }
+        const safeDetails = Array.isArray(body.details)
+          ? body.details.slice(0, 8).map((d) => ({
+              labelId: String(d?.labelId ?? '').slice(0, 64),
+              labelEn: String(d?.labelEn ?? d?.labelId ?? '').slice(0, 64),
+              value: String(d?.value ?? '').slice(0, 200),
+            }))
+          : undefined;
+        const msg = buildNotificationEmail({
+          category,
+          to: body.to,
+          locale: body.locale === 'en' ? 'en' : 'id',
+          displayName: String(body.displayName ?? '').slice(0, 80),
+          username: String(body.username ?? '').slice(0, 40),
+          titleId,
+          titleEn,
+          bodyId,
+          bodyEn,
+          details: safeDetails,
+          ctaLabelId: body.ctaLabelId ? String(body.ctaLabelId).slice(0, 64) : undefined,
+          ctaLabelEn: body.ctaLabelEn ? String(body.ctaLabelEn).slice(0, 64) : undefined,
+          ctaUrl: body.ctaUrl ? String(body.ctaUrl).slice(0, 256) : undefined,
+          securityTip: typeof body.securityTip === 'boolean' ? body.securityTip : undefined,
+          env,
+        });
+        const result = await dispatchCfEmail(env, msg);
+        if (!result.sent) {
+          const status = result.reason === 'UNAVAILABLE' ? 503 : 502;
+          return json(
+            {
+              ok: false,
+              error: result.reason === 'UNAVAILABLE' ? 'EMAIL_SERVICE_UNAVAILABLE' : 'EMAIL_SEND_FAILED',
+            },
+            status
+          );
+        }
+        return json({ ok: true, from: msg?.from, to: msg?.to, category });
+      }
+
       return json({ ok: false, error: 'NOT_FOUND' }, 404);
     }
 
@@ -1012,14 +1176,49 @@ export default {
         );
 
         ctx.waitUntil(
-          logActivity(
-            env,
-            claims.sub,
-            'sign_in',
-            'Masuk ke dasbor Akun VZ',
-            'Signed in to VZ Account dashboard',
-            request
-          )
+          Promise.all([
+            logActivity(
+              env,
+              claims.sub,
+              'sign_in',
+              'Masuk ke dasbor Akun VZ',
+              'Signed in to VZ Account dashboard',
+              request
+            ),
+            (async () => {
+              if (!env.SEND_EMAIL || !isValidNotificationRecipient(resolvedPrimaryEmail)) return;
+              const existingLocale = await env.DASHBOARD_DB.prepare(
+                `SELECT preferred_locale FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+              )
+                .bind(claims.sub)
+                .first<{ preferred_locale: string | null }>()
+                .catch(() => null);
+              const msg = buildNotificationEmail({
+                category: 'security',
+                to: resolvedPrimaryEmail,
+                locale: existingLocale?.preferred_locale === 'en' ? 'en' : 'id',
+                displayName: resolvedDisplayName,
+                username: resolvedUsername,
+                titleId: 'Aktivitas masuk baru di Dasbor Akun VZ',
+                titleEn: 'New sign-in to your VZ Account dashboard',
+                bodyId:
+                  'Kami mendeteksi sesi masuk baru ke Dasbor Akun VZ (myaccount.vz.gay) menggunakan akun Anda.',
+                bodyEn:
+                  'We detected a new sign-in session to your VZ Account dashboard (myaccount.vz.gay).',
+                details: [
+                  { labelId: 'Akun', labelEn: 'Account', value: `@${resolvedUsername}` },
+                  { labelId: 'Perangkat / Browser', labelEn: 'Device / Browser', value: ua },
+                  { labelId: 'Waktu (UTC)', labelEn: 'Time (UTC)', value: new Date().toISOString().replace('T', ' ').slice(0, 19) },
+                ],
+                ctaLabelId: 'Periksa Perangkat Aktif',
+                ctaLabelEn: 'Review Active Devices',
+                ctaUrl: 'https://myaccount.vz.gay/?section=devices',
+                securityTip: true,
+                env,
+              });
+              await dispatchCfEmail(env, msg);
+            })(),
+          ])
         );
 
         return new Response(null, {
@@ -1134,6 +1333,21 @@ export default {
           .run();
 
         await logActivity(env, session.ownerSub, 'profile_update', 'Memperbarui info pribadi', 'Updated personal info', request);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'info',
+          titleId: 'Info pribadi Akun VZ Anda diperbarui',
+          titleEn: 'Your VZ Account personal info was updated',
+          bodyId: 'Perubahan pada nama tampilan atau data profil pribadi Akun VZ Anda telah berhasil disimpan.',
+          bodyEn: 'Changes to your VZ Account display name or personal profile details have been saved.',
+          details: [
+            { labelId: 'Nama tampilan', labelEn: 'Display name', value: displayName },
+            { labelId: 'Jenis akun', labelEn: 'Account type', value: accountType },
+          ],
+          ctaLabelId: 'Lihat Info Pribadi',
+          ctaLabelEn: 'View Personal Info',
+          ctaUrl: 'https://myaccount.vz.gay/?section=personal',
+          securityTip: false,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1218,6 +1432,23 @@ export default {
           `Claimed permanent username @${claimed.username}`,
           request
         );
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'info',
+          titleId: `Nama pengguna permanen @${claimed.username} aktif`,
+          titleEn: `Permanent username @${claimed.username} is now active`,
+          bodyId:
+            'Klaim satu kali nama pengguna permanen Anda berhasil. Alamat VZ Mail yang dicadangkan juga telah diperbarui otomatis.',
+          bodyEn:
+            'Your one-time permanent username claim succeeded. Your reserved VZ Mail address has also been updated automatically.',
+          details: [
+            { labelId: 'Nama pengguna baru', labelEn: 'New username', value: `@${claimed.username}` },
+            { labelId: 'Alamat VZ Mail', labelEn: 'VZ Mail address', value: claimed.vzMail },
+          ],
+          ctaLabelId: 'Kelola Identitas Akun',
+          ctaLabelEn: 'Manage Account Identity',
+          ctaUrl: 'https://myaccount.vz.gay/?section=personal',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1277,6 +1508,22 @@ export default {
           `Activated VZ Mail inbox (${rpc.data.vzMail || session.vzMail})`,
           request
         );
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'info',
+          titleId: `Kotak masuk VZ Mail (${rpc.data.vzMail || session.vzMail}) telah aktif`,
+          titleEn: `Your VZ Mail inbox (${rpc.data.vzMail || session.vzMail}) is now active`,
+          bodyId:
+            'Kotak masuk VZ Mail Anda kini resmi aktif dan siap digunakan untuk mengirim serta menerima pesan di mail.vz.gay.',
+          bodyEn:
+            'Your VZ Mail inbox is now officially active and ready to send and receive messages at mail.vz.gay.',
+          details: [
+            { labelId: 'Alamat VZ Mail', labelEn: 'VZ Mail address', value: rpc.data.vzMail || session.vzMail },
+          ],
+          ctaLabelId: 'Buka VZ Mail',
+          ctaLabelEn: 'Open VZ Mail',
+          ctaUrl: 'https://mail.vz.gay',
+          securityTip: false,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1378,6 +1625,28 @@ export default {
           .run();
 
         await logActivity(env, session.ownerSub, 'billing_update', 'Memperbarui profil penagihan VZ Pay', 'Updated VZ Pay billing profile', request);
+        if (env.SEND_EMAIL) {
+          ctx.waitUntil(
+            (async () => {
+              const recipient = await getNotificationRecipientContext(env, session);
+              if (!isValidNotificationRecipient(recipient.to)) return;
+              const msg = buildBillingUpdatedEmail({
+                to: recipient.to,
+                locale: recipient.locale,
+                displayName: recipient.displayName,
+                username: recipient.username,
+                companyName: b.companyName,
+                city: b.city,
+                countryCode: b.countryCode,
+                preferredCurrency: b.preferredCurrency,
+                paperlessReceiptDefault: b.paperlessReceiptDefault,
+                autoRenewDefault: b.autoRenewDefault,
+                env,
+              });
+              await dispatchCfEmail(env, msg);
+            })()
+          );
+        }
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1534,6 +1803,21 @@ export default {
           .run();
 
         await logActivity(env, session.ownerSub, 'privacy_update', 'Memperbarui privasi & profil publik', 'Updated public profile & privacy', request);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'privacy',
+          titleId: 'Pengaturan privasi & profil publik diperbarui',
+          titleEn: 'Public profile & privacy settings updated',
+          bodyId: 'Perubahan pada halaman profil publik (profile.vz.gay) dan preferensi privasi Anda telah disimpan.',
+          bodyEn: 'Changes to your public profile (profile.vz.gay) and privacy preferences have been saved.',
+          details: [
+            { labelId: 'Alamat profil', labelEn: 'Profile URL', value: `https://profile.vz.gay/${slugCheck.normalized}` },
+            { labelId: 'Visibilitas', labelEn: 'Visibility', value: visibility },
+          ],
+          ctaLabelId: 'Tinjau Privasi & Profil',
+          ctaLabelEn: 'Review Privacy & Profile',
+          ctaUrl: 'https://myaccount.vz.gay/?section=privacy',
+          securityTip: false,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1552,6 +1836,25 @@ export default {
           body.enabled ? 'Enabled password sign-in' : 'Disabled password sign-in (passwordless mode)',
           request
         );
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: body.enabled
+            ? 'Login dengan kata sandi diaktifkan'
+            : 'Mode masuk tanpa sandi diaktifkan',
+          titleEn: body.enabled
+            ? 'Password sign-in was enabled'
+            : 'Passwordless sign-in mode was enabled',
+          bodyId: body.enabled
+            ? 'Login menggunakan kata sandi pada Akun VZ Anda baru saja diaktifkan kembali.'
+            : 'Login dengan kata sandi telah dinonaktifkan. Anda kini masuk melalui kode email atau kunci sandi.',
+          bodyEn: body.enabled
+            ? 'Password sign-in on your VZ Account has been re-enabled.'
+            : 'Password sign-in has been disabled. You will now sign in using email codes or passkeys.',
+          ctaLabelId: 'Periksa Keamanan Akun',
+          ctaLabelEn: 'Check Account Security',
+          ctaUrl: 'https://myaccount.vz.gay/?section=security',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1561,6 +1864,17 @@ export default {
           return json({ ok: false, error: 'WEAK_PASSWORD' }, 400);
         }
         await logActivity(env, session.ownerSub, 'password_change', 'Mengubah kata sandi akun', 'Changed account password', request);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: 'Kata sandi Akun VZ Anda diubah',
+          titleEn: 'Your VZ Account password was changed',
+          bodyId: 'Kata sandi untuk Akun VZ Anda baru saja diperbarui.',
+          bodyEn: 'The password for your VZ Account was just updated.',
+          ctaLabelId: 'Tinjau Keamanan Akun',
+          ctaLabelEn: 'Review Account Security',
+          ctaUrl: 'https://myaccount.vz.gay/?section=security',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1623,6 +1937,17 @@ export default {
           `Unlinked ${provider} account`,
           request
         );
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: `Tautan akun ${provider} diputuskan`,
+          titleEn: `${provider} account unlinked`,
+          bodyId: `Penyedia masuk pihak ketiga (${provider}) telah diputuskan dari Akun VZ Anda.`,
+          bodyEn: `The third-party sign-in provider (${provider}) has been unlinked from your VZ Account.`,
+          ctaLabelId: 'Periksa Akun Tertaut',
+          ctaLabelEn: 'Review Linked Accounts',
+          ctaUrl: 'https://myaccount.vz.gay/?section=security',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1633,6 +1958,17 @@ export default {
           .bind(session.ownerSub, session.sessionId)
           .run();
         await logActivity(env, session.ownerSub, 'devices_revoke_all', 'Mengeluarkan semua perangkat lain', 'Signed out of all other devices', request);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: 'Semua sesi perangkat lain telah dikeluarkan',
+          titleEn: 'All other device sessions were signed out',
+          bodyId: 'Seluruh sesi perangkat lain yang terhubung ke Akun VZ Anda telah dicabut.',
+          bodyEn: 'All other device sessions connected to your VZ Account have been revoked.',
+          ctaLabelId: 'Lihat Perangkat Anda',
+          ctaLabelEn: 'View Your Devices',
+          ctaUrl: 'https://myaccount.vz.gay/?section=devices',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1647,6 +1983,17 @@ export default {
           .bind(devId, session.ownerSub)
           .run();
         await logActivity(env, session.ownerSub, 'device_revoke', 'Mengeluarkan satu sesi perangkat', 'Signed out a device session', request);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: 'Satu sesi perangkat telah dikeluarkan',
+          titleEn: 'A device session was signed out',
+          bodyId: 'Salah satu sesi perangkat pada Akun VZ Anda baru saja dikeluarkan melalui dasbor.',
+          bodyEn: 'One of your VZ Account device sessions was just signed out from your dashboard.',
+          ctaLabelId: 'Lihat Perangkat Anda',
+          ctaLabelEn: 'View Your Devices',
+          ctaUrl: 'https://myaccount.vz.gay/?section=devices',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1658,6 +2005,17 @@ export default {
           .bind(appClientId, session.ownerSub)
           .run();
         await logActivity(env, session.ownerSub, 'app_revoke', 'Mencabut izin akses aplikasi terhubung', 'Revoked connected app access', request);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: 'Izin akses aplikasi terhubung dicabut',
+          titleEn: 'Connected app access was revoked',
+          bodyId: `Akses aplikasi terhubung (${appClientId}) ke Akun VZ Anda telah dicabut.`,
+          bodyEn: `Access for connected app (${appClientId}) to your VZ Account has been revoked.`,
+          ctaLabelId: 'Kelola Aplikasi Terhubung',
+          ctaLabelEn: 'Manage Connected Apps',
+          ctaUrl: 'https://myaccount.vz.gay/?section=apps',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
@@ -1673,8 +2031,73 @@ export default {
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
+      // Live transactional email test endpoint (rate-limited 3x / 10 min per user in KV)
+      if (path === '/api/dashboard/notifications/test' && request.method === 'POST') {
+        const body = (await request.json().catch(() => ({}))) as { category?: string };
+        const validCategories: NotificationCategory[] = ['security', 'info', 'billing', 'privacy', 'account'];
+        const category = validCategories.includes(body.category as NotificationCategory)
+          ? (body.category as NotificationCategory)
+          : 'info';
+
+        const rlKey = `email_test_rl:${session.ownerSub}`;
+        const currentCount = Number((await env.DASHBOARD_KV.get(rlKey)) || '0');
+        if (currentCount >= 3) {
+          return json({ ok: false, error: 'EMAIL_RATE_LIMITED' }, 429);
+        }
+
+        const recipient = await getNotificationRecipientContext(env, session);
+        if (!isValidNotificationRecipient(recipient.to)) {
+          return json({ ok: false, error: 'INVALID_EMAIL' }, 400);
+        }
+        const msg = buildTestNotificationEmail({
+          category,
+          to: recipient.to,
+          locale: recipient.locale,
+          displayName: recipient.displayName,
+          username: recipient.username,
+          env,
+        });
+        const result = await dispatchCfEmail(env, msg);
+        if (!result.sent) {
+          const status = result.reason === 'UNAVAILABLE' ? 503 : 502;
+          return json(
+            {
+              ok: false,
+              error: result.reason === 'UNAVAILABLE' ? 'EMAIL_SERVICE_UNAVAILABLE' : 'EMAIL_SEND_FAILED',
+            },
+            status
+          );
+        }
+        await env.DASHBOARD_KV.put(rlKey, String(currentCount + 1), { expirationTtl: 600 });
+        await logActivity(
+          env,
+          session.ownerSub,
+          'email_test',
+          `Mengirim email uji coba dari ${resolveNotificationSender(category, env)}`,
+          `Sent test notification email from ${resolveNotificationSender(category, env)}`,
+          request
+        );
+        return json({
+          ok: true,
+          category,
+          sentFrom: msg?.from || resolveNotificationSender(category, env),
+          sentTo: recipient.to,
+        });
+      }
+
       if (path === '/api/dashboard/export' && request.method === 'GET') {
         const user = await loadFullDashboardUser(env, session);
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'privacy',
+          titleId: 'Salinan data Akun VZ Anda telah diunduh',
+          titleEn: 'Your VZ Account data copy was downloaded',
+          bodyId: 'Arsip salinan data pribadi Akun VZ Anda baru saja diminta dan diunduh dari dasbor.',
+          bodyEn: 'A portable copy of your VZ Account personal data was just requested and downloaded from your dashboard.',
+          ctaLabelId: 'Buka Data & Pengaturan',
+          ctaLabelEn: 'Open Data & Settings',
+          ctaUrl: 'https://myaccount.vz.gay/?section=data',
+          securityTip: true,
+        });
         return json({ exportedAt: new Date().toISOString(), account: user });
       }
 
@@ -1686,6 +2109,17 @@ export default {
           )
             .bind(session.ownerSub)
             .run();
+          queueUserNotificationEmail(ctx, env, session, {
+            category: 'account',
+            titleId: 'Pengajuan penonaktifan Akun VZ dibatalkan',
+            titleEn: 'VZ Account deactivation request cancelled',
+            bodyId: 'Pengajuan penonaktifan Akun VZ Anda telah dibatalkan dan akun tetap aktif seperti biasa.',
+            bodyEn: 'Your VZ Account deactivation request has been cancelled and your account remains active.',
+            ctaLabelId: 'Buka Akun VZ',
+            ctaLabelEn: 'Open VZ Account',
+            ctaUrl: 'https://myaccount.vz.gay/',
+            securityTip: true,
+          });
           return json({ ok: true, user: await loadFullDashboardUser(env, session) });
         }
         if (String(body.confirmUsername ?? '').trim().toLowerCase() !== session.username.toLowerCase()) {
@@ -1696,6 +2130,19 @@ export default {
         )
           .bind(session.ownerSub)
           .run();
+        queueUserNotificationEmail(ctx, env, session, {
+          category: 'security',
+          titleId: 'Pengajuan penonaktifan Akun VZ dicatat (masa tenggang 30 hari)',
+          titleEn: 'VZ Account deactivation requested (30-day grace period)',
+          bodyId:
+            'Pengajuan penonaktifan Akun VZ Anda telah tercatat. Anda masih memiliki waktu 30 hari untuk membatalkannya kapan saja melalui menu Data & pengaturan.',
+          bodyEn:
+            'Your VZ Account deactivation request has been recorded. You have a 30-day grace period to cancel anytime from Data & settings.',
+          ctaLabelId: 'Batalkan Penonaktifan',
+          ctaLabelEn: 'Cancel Deactivation',
+          ctaUrl: 'https://myaccount.vz.gay/?section=data',
+          securityTip: true,
+        });
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 

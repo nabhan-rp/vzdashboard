@@ -1495,6 +1495,32 @@ async function startServer() {
     res.json({ ok: true, user: serializeDashboardUser(state) });
   });
 
+  app.post('/api/dashboard/notifications/test', (req, res) => {
+    const body = (req.body || {}) as { category?: string };
+    const senderMap: Record<string, string> = {
+      security: 'security@noreply.vz.gay',
+      info: 'info@noreply.vz.gay',
+      billing: 'billing@noreply.vz.gay',
+      privacy: 'privacy@noreply.vz.gay',
+      account: 'account@noreply.vz.gay',
+    };
+    const category = body.category && senderMap[body.category] ? body.category : 'info';
+    const sentFrom = senderMap[category];
+    pushActivity(
+      state,
+      'email_test',
+      `Mengirim email uji coba dari ${sentFrom}`,
+      `Sent test notification email from ${sentFrom}`
+    );
+    res.json({
+      ok: true,
+      category,
+      sentFrom,
+      sentTo: state.primaryEmail,
+      previewMode: true,
+    });
+  });
+
   app.get('/api/dashboard/export', (_req, res) => {
     res.json({
       exportedAt: new Date().toISOString(),

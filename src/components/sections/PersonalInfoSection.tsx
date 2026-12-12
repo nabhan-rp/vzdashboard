@@ -556,9 +556,16 @@ export function PersonalInfoSection({
 
           <div className="space-y-3 border-t border-[#E8EAED] pt-4 dark:border-[#2A303B]">
             <div className="flex items-center justify-between gap-4">
-              <span className="text-sm text-[#1F1F1F] dark:text-[#E8EAED]">
-                {t.paperlessReceiptLabel}
-              </span>
+              <div>
+                <p className="text-sm text-[#1F1F1F] dark:text-[#E8EAED]">
+                  {t.paperlessReceiptLabel}
+                </p>
+                <p className="mt-0.5 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                  {locale === 'id'
+                    ? `Dikirim ke ${user.primaryEmail} dari billing@noreply.vz.gay`
+                    : `Delivered to ${user.primaryEmail} from billing@noreply.vz.gay`}
+                </p>
+              </div>
               <ToggleSwitch
                 checked={billing.paperlessReceiptDefault}
                 onChange={(next) =>

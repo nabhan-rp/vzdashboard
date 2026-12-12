@@ -48,6 +48,19 @@ export interface CfExecutionContext {
   passThroughOnException(): void;
 }
 
+export interface CfSendEmailPayload {
+  to: string | string[];
+  from: string;
+  subject: string;
+  text?: string;
+  html?: string;
+  replyTo?: string;
+}
+
+export interface CfSendEmail {
+  send(message: CfSendEmailPayload): Promise<{ messageId?: string } | void>;
+}
+
 export interface CfScheduledController {
   cron: string;
   scheduledTime: number;

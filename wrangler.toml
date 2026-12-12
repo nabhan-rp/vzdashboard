@@ -49,6 +49,20 @@ VZ_MAIL_URL = "https://mail.vz.gay"
 VZ_PROFILE_URL = "https://profile.vz.gay"
 VZ_PAY_URL = "https://pay.vz.gay"
 VZ_SUPPORT_URL = "https://support.vz.gay"
+MAIL_FROM_SECURITY = "security@noreply.vz.gay"
+MAIL_FROM_INFO = "info@noreply.vz.gay"
+MAIL_FROM_BILLING = "billing@noreply.vz.gay"
+MAIL_FROM_PRIVACY = "privacy@noreply.vz.gay"
+MAIL_FROM_ACCOUNT = "account@noreply.vz.gay"
+
+# ==============================================================================
+# 0. Cloudflare Email Sending (Workers Paid) — Transactional notifications
+#    Uses the verified `noreply.vz.gay` sending subdomain (same setup as
+#    `vzaccounts`): security@, info@, billing@, privacy@, account@noreply.vz.gay.
+#    Keeps apex `vz.gay` free for Spaceship mailbox and `@imy.li` for VZ Mail.
+# ==============================================================================
+[[send_email]]
+name = "SEND_EMAIL"
 
 # ==============================================================================
 # 1. Dedicated Dashboard Cloudflare D1 Database (isolated from vzaccounts-db)
