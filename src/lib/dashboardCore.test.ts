@@ -325,6 +325,39 @@ test('normalizeServiceSummaryPayload supports bilingual & compact shapes and san
   assert.equal(normalized.items.length, 2);
   assert.equal(normalized.items[0].url, 'https://docs.vz.gay/d/doc_1');
   assert.equal(normalized.items[1].url, undefined);
+
+  // Compact contract returned by vzforum (`itemCount` + `status: "active"` without `hasActivity` or `items`)
+  const forumActive = normalizeServiceSummaryPayload({
+    serviceId: 'vzforum',
+    status: 'active',
+    headline: '4 diskusi & 19 balasan komunitas',
+    itemCount: 23,
+    lastActivityAt: '2026-12-16T18:03:05.127Z',
+    highlights: [
+      { label: 'Diskusi dibuat', value: '4' },
+      { label: 'Balasan forum', value: '19' },
+    ],
+  });
+  assert.ok(forumActive);
+  assert.equal(forumActive.connected, true);
+  assert.equal(forumActive.hasActivity, true);
+  assert.equal(forumActive.summaryId, '4 diskusi & 19 balasan komunitas');
+  assert.equal(forumActive.highlights.length, 2);
+
+  const forumEmpty = normalizeServiceSummaryPayload({
+    serviceId: 'vzforum',
+    status: 'active',
+    headline: 'Belum ada diskusi atau balasan forum',
+    itemCount: 0,
+    lastActivityAt: null,
+    highlights: [
+      { label: 'Diskusi dibuat', value: '0' },
+      { label: 'Balasan forum', value: '0' },
+    ],
+  });
+  assert.ok(forumEmpty);
+  assert.equal(forumEmpty.connected, true);
+  assert.equal(forumEmpty.hasActivity, false);
 });
 
 test('vzaccounts social OAuth link URL, RPC normalizer, and availability parser work cleanly', () => {

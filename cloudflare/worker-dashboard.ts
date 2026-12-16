@@ -60,12 +60,22 @@ import {
   buildBillingUpdatedEmail,
   buildNotificationEmail,
   buildTestNotificationEmail,
+  buildUnsubscribeUrl,
+  createUnsubscribeToken,
+  decodeBase64ToBytes,
+  isOptionalSubscriptionCategory,
+  isValidNotificationCategory,
   isValidNotificationRecipient,
+  renderUnsubscribeHtmlPage,
   resolveNotificationSender,
+  resolveNotificationSenderName,
+  validateEmailAttachments,
+  verifyUnsubscribeToken,
   type NotificationCategory,
   type NotificationEmailMessage,
   type NotificationEventInput,
   type NotificationLocale,
+  type OptionalSubscriptionCategory,
 } from '../src/lib/emailNotifications.ts';
 
 interface Env extends EcosystemAggregatorEnv {
@@ -86,6 +96,10 @@ interface Env extends EcosystemAggregatorEnv {
   MAIL_FROM_BILLING?: string;
   MAIL_FROM_PRIVACY?: string;
   MAIL_FROM_ACCOUNT?: string;
+  MAIL_FROM_PROMO?: string;
+  MAIL_FROM_NEWS?: string;
+  MAIL_FROM_COMMUNITY?: string;
+  MAIL_REPLY_TO?: string;
   MAIL_FROM?: string;
   SESSION_SECRET?: string;
   INTERNAL_RPC_SECRET?: string;
@@ -129,6 +143,8 @@ async function ensureDashboardSchema(env: Env): Promise<void> {
           one_time_username_claimed_at TEXT DEFAULT NULL,
           preferred_locale TEXT NOT NULL DEFAULT 'id',
           preferred_theme TEXT NOT NULL DEFAULT 'system',
+          email_pref_promo INTEGER NOT NULL DEFAULT 0,
+          email_pref_news INTEGER NOT NULL DEFAULT 1,
           deactivation_requested_at TEXT DEFAULT NULL,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -209,6 +225,8 @@ async function ensureDashboardSchema(env: Env): Promise<void> {
       for (const alterSql of [
         `ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated_at TEXT DEFAULT NULL`,
+        `ALTER TABLE dashboard_profiles ADD COLUMN email_pref_promo INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE dashboard_profiles ADD COLUMN email_pref_news INTEGER NOT NULL DEFAULT 1`,
       ]) {
         try {
           await env.DASHBOARD_DB.prepare(alterSql).run();
@@ -422,6 +440,22 @@ async function logActivity(
   }
 }
 
+function getEmailSigningSecret(env: Env): string {
+  return env.SESSION_SECRET || env.INTERNAL_RPC_SECRET || '';
+}
+
+async function buildSignedUnsubscribeUrl(
+  env: Env,
+  ownerSub: string,
+  category: OptionalSubscriptionCategory
+): Promise<string | undefined> {
+  const secret = getEmailSigningSecret(env);
+  if (!secret || !ownerSub) return undefined;
+  const token = await createUnsubscribeToken({ ownerSub, category, secret });
+  const appUrl = env.APP_URL || 'https://myaccount.vz.gay';
+  return buildUnsubscribeUrl(appUrl, token);
+}
+
 async function dispatchCfEmail(
   env: Env,
   message: NotificationEmailMessage | null
@@ -430,11 +464,23 @@ async function dispatchCfEmail(
   if (!env.SEND_EMAIL) return { sent: false, reason: 'UNAVAILABLE' };
   try {
     await env.SEND_EMAIL.send({
-      from: message.from,
-      to: message.to,
+      from: { email: message.from, name: message.fromName },
+      to: message.toName ? { email: message.to, name: message.toName } : message.to,
+      replyTo: message.replyTo,
       subject: message.subject,
       text: message.text,
       html: message.html,
+      headers: message.headers,
+      ...(message.attachments && message.attachments.length > 0
+        ? {
+            attachments: message.attachments.map((att) => ({
+              filename: att.filename,
+              content: decodeBase64ToBytes(att.contentBase64),
+              contentType: att.contentType,
+              disposition: 'attachment' as const,
+            })),
+          }
+        : {}),
     });
     return { sent: true };
   } catch (err) {
@@ -677,6 +723,10 @@ async function loadFullDashboardUser(env: Env, session: DashboardSession) {
       profile?.preferred_theme === 'dark' || profile?.preferred_theme === 'light'
         ? profile.preferred_theme
         : 'system',
+    emailPreferences: {
+      promo: Boolean(profile?.email_pref_promo ?? 0),
+      news: profile?.email_pref_news == null ? true : Boolean(profile.email_pref_news),
+    },
     deactivationRequestedAt: profile?.deactivation_requested_at ? String(profile.deactivation_requested_at) : null,
     passwordEnabled: secUser ? Boolean(secUser.password_enabled) : true,
     recoveryEmail: secUser?.recovery_email ? String(secUser.recovery_email) : session.primaryEmail,
@@ -906,10 +956,15 @@ export default {
       if (path === '/internal/v1/notifications/email' && request.method === 'POST') {
         const body = (await request.json()) as {
           category?: string;
+          ownerSub?: string;
           to?: string;
           locale?: string;
           displayName?: string;
           username?: string;
+          subjectId?: string;
+          subjectEn?: string;
+          preheaderId?: string;
+          preheaderEn?: string;
           titleId?: string;
           titleEn?: string;
           bodyId?: string;
@@ -919,14 +974,43 @@ export default {
           ctaLabelEn?: string;
           ctaUrl?: string;
           securityTip?: boolean;
+          attachments?: unknown;
         };
-        const validCategories: NotificationCategory[] = ['security', 'info', 'billing', 'privacy', 'account'];
-        const category = validCategories.includes(body.category as NotificationCategory)
-          ? (body.category as NotificationCategory)
+        const category: NotificationCategory = isValidNotificationCategory(body.category)
+          ? body.category
           : 'info';
         if (!isValidNotificationRecipient(body.to)) {
           return json({ ok: false, error: 'INVALID_EMAIL' }, 400);
         }
+
+        const ownerSub = String(body.ownerSub ?? '').trim();
+        let unsubscribeUrl: string | undefined;
+
+        // Enforce opt-in/opt-out preferences automatically for optional promo/news channels
+        if (isOptionalSubscriptionCategory(category) && ownerSub) {
+          await ensureDashboardSchema(env);
+          const prefRow = await env.DASHBOARD_DB.prepare(
+            `SELECT email_pref_promo, email_pref_news FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+          )
+            .bind(ownerSub)
+            .first<{ email_pref_promo: number | null; email_pref_news: number | null }>();
+          const optedIn =
+            category === 'promo'
+              ? Boolean(prefRow?.email_pref_promo ?? 0)
+              : prefRow?.email_pref_news == null
+              ? true
+              : Boolean(prefRow.email_pref_news);
+          if (!optedIn) {
+            return json({ ok: false, error: 'EMAIL_UNSUBSCRIBED', skipped: true }, 200);
+          }
+          unsubscribeUrl = await buildSignedUnsubscribeUrl(env, ownerSub, category);
+        }
+
+        const attachmentCheck = validateEmailAttachments(body.attachments);
+        if (!attachmentCheck.ok) {
+          return json({ ok: false, error: attachmentCheck.error }, 400);
+        }
+
         const titleId = String(body.titleId ?? body.titleEn ?? '').trim().slice(0, 140);
         const titleEn = String(body.titleEn ?? body.titleId ?? '').trim().slice(0, 140);
         const bodyId = String(body.bodyId ?? body.bodyEn ?? '').trim().slice(0, 2000);
@@ -947,6 +1031,10 @@ export default {
           locale: body.locale === 'en' ? 'en' : 'id',
           displayName: String(body.displayName ?? '').slice(0, 80),
           username: String(body.username ?? '').slice(0, 40),
+          subjectId: body.subjectId ? String(body.subjectId).slice(0, 140) : undefined,
+          subjectEn: body.subjectEn ? String(body.subjectEn).slice(0, 140) : undefined,
+          preheaderId: body.preheaderId ? String(body.preheaderId).slice(0, 140) : undefined,
+          preheaderEn: body.preheaderEn ? String(body.preheaderEn).slice(0, 140) : undefined,
           titleId,
           titleEn,
           bodyId,
@@ -956,6 +1044,8 @@ export default {
           ctaLabelEn: body.ctaLabelEn ? String(body.ctaLabelEn).slice(0, 64) : undefined,
           ctaUrl: body.ctaUrl ? String(body.ctaUrl).slice(0, 256) : undefined,
           securityTip: typeof body.securityTip === 'boolean' ? body.securityTip : undefined,
+          unsubscribeUrl,
+          attachments: attachmentCheck.attachments,
           env,
         });
         const result = await dispatchCfEmail(env, msg);
@@ -969,7 +1059,50 @@ export default {
             status
           );
         }
-        return json({ ok: true, from: msg?.from, to: msg?.to, category });
+        return json({
+          ok: true,
+          from: msg?.from,
+          fromName: msg?.fromName,
+          to: msg?.to,
+          category,
+          attachmentCount: attachmentCheck.attachments.length,
+        });
+      }
+
+      // Cross-subdomain subscription sync for "Subscribe" buttons on vz.gay & sibling VZ apps
+      if (path === '/internal/v1/notifications/subscription' && request.method === 'POST') {
+        await ensureDashboardSchema(env);
+        const body = (await request.json()) as {
+          ownerSub?: string;
+          email?: string;
+          category?: string;
+          subscribed?: boolean;
+        };
+        const category = body.category;
+        if (!category || !isOptionalSubscriptionCategory(category)) {
+          return json({ ok: false, error: 'INVALID_CATEGORY' }, 400);
+        }
+        const subscribed = body.subscribed !== false;
+        const ownerSub = String(body.ownerSub ?? '').trim();
+        const email = String(body.email ?? '').trim().toLowerCase();
+        if (!ownerSub && !email) {
+          return json({ ok: false, error: 'MISSING_IDENTIFIER' }, 400);
+        }
+        const column = category === 'promo' ? 'email_pref_promo' : 'email_pref_news';
+        if (ownerSub) {
+          await env.DASHBOARD_DB.prepare(
+            `UPDATE dashboard_profiles SET ${column} = ?, updated_at = CURRENT_TIMESTAMP WHERE owner_sub = ?`
+          )
+            .bind(subscribed ? 1 : 0, ownerSub)
+            .run();
+        } else {
+          await env.DASHBOARD_DB.prepare(
+            `UPDATE dashboard_profiles SET ${column} = ?, updated_at = CURRENT_TIMESTAMP WHERE LOWER(primary_email) = ?`
+          )
+            .bind(subscribed ? 1 : 0, email)
+            .run();
+        }
+        return json({ ok: true, category, subscribed });
       }
 
       if (path === '/internal/v1/connected-apps/record' && request.method === 'POST') {
@@ -1057,6 +1190,81 @@ export default {
           'Cache-Control': 'public, max-age=31536000, immutable',
           'Content-Security-Policy': "default-src 'none'",
           'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // 2b. Public One-Click Email Unsubscribe (RFC 8058 GET + POST)
+    // ------------------------------------------------------------------------
+    if (
+      path === '/api/notifications/unsubscribe' &&
+      (request.method === 'GET' || request.method === 'POST')
+    ) {
+      await ensureDashboardSchema(env);
+      const token = url.searchParams.get('token') || '';
+      const secret = getEmailSigningSecret(env);
+      const verified = secret
+        ? await verifyUnsubscribeToken({ token, secret })
+        : ({ valid: false, reason: 'INVALID_SIGNATURE' } as const);
+
+      if (!verified.valid) {
+        if (request.method === 'POST') {
+          return json({ ok: false, error: 'INVALID_UNSUBSCRIBE_TOKEN' }, 400);
+        }
+        const html = renderUnsubscribeHtmlPage({
+          locale: 'id',
+          success: false,
+          dashboardUrl: `${env.APP_URL || url.origin}/?section=data`,
+        });
+        return new Response(html, {
+          status: 400,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
+
+      const column = verified.category === 'promo' ? 'email_pref_promo' : 'email_pref_news';
+      await env.DASHBOARD_DB.prepare(
+        `UPDATE dashboard_profiles SET ${column} = 0, updated_at = CURRENT_TIMESTAMP WHERE owner_sub = ?`
+      )
+        .bind(verified.ownerSub)
+        .run();
+
+      const profileRow = await env.DASHBOARD_DB.prepare(
+        `SELECT preferred_locale FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
+      )
+        .bind(verified.ownerSub)
+        .first<{ preferred_locale: string | null }>();
+      const userLocale: NotificationLocale = profileRow?.preferred_locale === 'en' ? 'en' : 'id';
+
+      await logActivity(
+        env,
+        verified.ownerSub,
+        'email_unsubscribe',
+        `Berhenti berlangganan email ${resolveNotificationSenderName(verified.category, 'id')}`,
+        `Unsubscribed from ${resolveNotificationSenderName(verified.category, 'en')} emails`,
+        request
+      );
+
+      if (request.method === 'POST') {
+        return json({ ok: true, category: verified.category, subscribed: false });
+      }
+      const html = renderUnsubscribeHtmlPage({
+        locale: userLocale,
+        category: verified.category,
+        success: true,
+        dashboardUrl: `${env.APP_URL || url.origin}/?section=data`,
+      });
+      return new Response(html, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...SECURITY_HEADERS,
         },
       });
     }
@@ -2111,23 +2319,72 @@ export default {
       }
 
       if (path === '/api/dashboard/preferences' && request.method === 'PATCH') {
-        const body = (await request.json()) as { locale?: string; theme?: string };
-        const locale = body.locale === 'en' ? 'en' : 'id';
-        const theme = body.theme === 'dark' || body.theme === 'light' ? body.theme : 'system';
-        await env.DASHBOARD_DB.prepare(
-          `UPDATE dashboard_profiles SET preferred_locale = ?, preferred_theme = ?, updated_at = CURRENT_TIMESTAMP WHERE owner_sub = ?`
+        const body = (await request.json()) as {
+          locale?: string;
+          theme?: string;
+          emailPromo?: boolean;
+          emailNews?: boolean;
+        };
+        const currentRow = await env.DASHBOARD_DB.prepare(
+          `SELECT preferred_locale, preferred_theme, email_pref_promo, email_pref_news FROM dashboard_profiles WHERE owner_sub = ? LIMIT 1`
         )
-          .bind(locale, theme, session.ownerSub)
+          .bind(session.ownerSub)
+          .first<{
+            preferred_locale: string | null;
+            preferred_theme: string | null;
+            email_pref_promo: number | null;
+            email_pref_news: number | null;
+          }>();
+
+        const nextLocale =
+          body.locale === 'en' || body.locale === 'id'
+            ? body.locale
+            : currentRow?.preferred_locale === 'en'
+            ? 'en'
+            : 'id';
+        const nextTheme =
+          body.theme === 'dark' || body.theme === 'light' || body.theme === 'system'
+            ? body.theme
+            : currentRow?.preferred_theme === 'dark' || currentRow?.preferred_theme === 'light'
+            ? currentRow.preferred_theme
+            : 'system';
+        const nextPromo =
+          typeof body.emailPromo === 'boolean'
+            ? body.emailPromo
+            : Boolean(currentRow?.email_pref_promo ?? 0);
+        const nextNews =
+          typeof body.emailNews === 'boolean'
+            ? body.emailNews
+            : currentRow?.email_pref_news == null
+            ? true
+            : Boolean(currentRow.email_pref_news);
+
+        await env.DASHBOARD_DB.prepare(
+          `UPDATE dashboard_profiles
+           SET preferred_locale = ?, preferred_theme = ?, email_pref_promo = ?, email_pref_news = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE owner_sub = ?`
+        )
+          .bind(nextLocale, nextTheme, nextPromo ? 1 : 0, nextNews ? 1 : 0, session.ownerSub)
           .run();
+
+        if (typeof body.emailPromo === 'boolean' || typeof body.emailNews === 'boolean') {
+          await logActivity(
+            env,
+            session.ownerSub,
+            'email_preferences_update',
+            `Memperbarui preferensi email (Promo: ${nextPromo ? 'Aktif' : 'Nonaktif'}, Berita: ${nextNews ? 'Aktif' : 'Nonaktif'})`,
+            `Updated email preferences (Promo: ${nextPromo ? 'On' : 'Off'}, News: ${nextNews ? 'On' : 'Off'})`,
+            request
+          );
+        }
         return json({ ok: true, user: await loadFullDashboardUser(env, session) });
       }
 
       // Live transactional email test endpoint (rate-limited 3x / 10 min per user in KV)
       if (path === '/api/dashboard/notifications/test' && request.method === 'POST') {
         const body = (await request.json().catch(() => ({}))) as { category?: string };
-        const validCategories: NotificationCategory[] = ['security', 'info', 'billing', 'privacy', 'account'];
-        const category = validCategories.includes(body.category as NotificationCategory)
-          ? (body.category as NotificationCategory)
+        const category: NotificationCategory = isValidNotificationCategory(body.category)
+          ? body.category
           : 'info';
 
         const rlKey = `email_test_rl:${session.ownerSub}`;
@@ -2140,12 +2397,17 @@ export default {
         if (!isValidNotificationRecipient(recipient.to)) {
           return json({ ok: false, error: 'INVALID_EMAIL' }, 400);
         }
+        const unsubscribeUrl = isOptionalSubscriptionCategory(category)
+          ? await buildSignedUnsubscribeUrl(env, session.ownerSub, category)
+          : undefined;
+
         const msg = buildTestNotificationEmail({
           category,
           to: recipient.to,
           locale: recipient.locale,
           displayName: recipient.displayName,
           username: recipient.username,
+          unsubscribeUrl,
           env,
         });
         const result = await dispatchCfEmail(env, msg);
@@ -2164,14 +2426,15 @@ export default {
           env,
           session.ownerSub,
           'email_test',
-          `Mengirim email uji coba dari ${resolveNotificationSender(category, env)}`,
-          `Sent test notification email from ${resolveNotificationSender(category, env)}`,
+          `Mengirim email uji coba dari ${msg?.fromName || resolveNotificationSenderName(category, 'id')} (${resolveNotificationSender(category, env)})`,
+          `Sent test notification email from ${msg?.fromName || resolveNotificationSenderName(category, 'en')} (${resolveNotificationSender(category, env)})`,
           request
         );
         return json({
           ok: true,
           category,
           sentFrom: msg?.from || resolveNotificationSender(category, env),
+          sentFromName: msg?.fromName || resolveNotificationSenderName(category, recipient.locale),
           sentTo: recipient.to,
         });
       }

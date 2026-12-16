@@ -648,9 +648,20 @@ export function normalizeServiceSummaryPayload(
       ? data.lastActivityAt.trim().slice(0, 40)
       : null;
 
+  const numericItemCount =
+    typeof data.itemCount === 'number' && Number.isFinite(data.itemCount)
+      ? data.itemCount
+      : typeof data.itemCount === 'string' && /^\d+$/.test(data.itemCount.trim())
+      ? Number(data.itemCount.trim())
+      : 0;
+
   return {
     connected: true,
-    hasActivity: Boolean(data.hasActivity) || items.length > 0,
+    hasActivity:
+      Boolean(data.hasActivity) ||
+      numericItemCount > 0 ||
+      items.length > 0 ||
+      (data.status === 'active' && Boolean(lastActivityAt)),
     summaryId,
     summaryEn,
     highlights,

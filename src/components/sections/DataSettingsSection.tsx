@@ -1,9 +1,17 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Download, Mail, Send } from 'lucide-react';
+import { AlertTriangle, Download, Eye, Mail, Send } from 'lucide-react';
 import { apiRequest, translateError, type DashboardUser } from '../../lib/apiClient';
 import type { ThemePreference } from '../../lib/dashboardCore';
-import type { NotificationCategory } from '../../lib/emailNotifications';
+import {
+  DASHBOARD_NOTIFICATION_CATEGORIES,
+  NOTIFICATION_CHANNELS,
+  resolveNotificationSender,
+  resolveNotificationSenderName,
+  type NotificationCategory,
+  type OptionalSubscriptionCategory,
+} from '../../lib/emailNotifications';
 import { DICTIONARY, type Locale } from '../../lib/i18n';
+import { EmailPreviewModal } from '../EmailPreviewModal';
 import {
   DangerButton,
   ErrorBanner,
@@ -14,6 +22,7 @@ import {
   SecondaryButton,
   SectionCard,
   SuccessBanner,
+  ToggleSwitch,
 } from '../UiPrimitives';
 
 interface DataSettingsSectionProps {
@@ -44,33 +53,91 @@ export function DataSettingsSection({
   const [deactivateError, setDeactivateError] = useState('');
   const [deactivating, setDeactivating] = useState(false);
 
-  // Official email notification verification
+  // Official email notification verification, preferences & preview
   const [testCategory, setTestCategory] = useState<NotificationCategory>('info');
   const [sendingTest, setSendingTest] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [savingEmailPref, setSavingEmailPref] = useState<OptionalSubscriptionCategory | null>(null);
 
-  async function handleSendTestEmail() {
+  const emailPrefs = user.emailPreferences ?? { promo: false, news: true };
+  const mandatoryChannels = NOTIFICATION_CHANNELS.filter((ch) => !ch.optional);
+  const optionalChannels = NOTIFICATION_CHANNELS.filter((ch) => ch.optional);
+
+  async function handleToggleEmailSubscription(
+    channel: OptionalSubscriptionCategory,
+    nextEnabled: boolean
+  ) {
+    setError('');
+    setNotice('');
+    setSavingEmailPref(channel);
+    const previousUser = user;
+    const optimisticPrefs = {
+      ...emailPrefs,
+      [channel]: nextEnabled,
+    };
+    onUserUpdated({
+      ...user,
+      emailPreferences: optimisticPrefs,
+    });
+
+    try {
+      const resp = await apiRequest<{ user: DashboardUser }>('/api/dashboard/preferences', {
+        method: 'PATCH',
+        body:
+          channel === 'promo'
+            ? { emailPromo: nextEnabled }
+            : { emailNews: nextEnabled },
+      });
+      if (!resp.ok || !resp.data.user) {
+        onUserUpdated(previousUser);
+        setError(translateError(resp.data.error, locale));
+        return;
+      }
+      onUserUpdated(resp.data.user);
+      const label = resolveNotificationSenderName(channel, locale);
+      setNotice(
+        nextEnabled
+          ? locale === 'id'
+            ? `Langganan email ${label} diaktifkan.`
+            : `${label} email subscription enabled.`
+          : locale === 'id'
+          ? `Langganan email ${label} dinonaktifkan.`
+          : `${label} email subscription turned off.`
+      );
+    } catch {
+      onUserUpdated(previousUser);
+      setError(translateError('DEFAULT', locale));
+    } finally {
+      setSavingEmailPref(null);
+    }
+  }
+
+  async function handleSendTestEmail(categoryToSend: NotificationCategory = testCategory) {
     setError('');
     setNotice('');
     setSendingTest(true);
     try {
       const resp = await apiRequest<{
         sentFrom?: string;
+        sentFromName?: string;
         sentTo?: string;
         category?: string;
       }>('/api/dashboard/notifications/test', {
         method: 'POST',
-        body: { category: testCategory },
+        body: { category: categoryToSend },
       });
       if (!resp.ok) {
         setError(translateError(resp.data.error, locale));
         return;
       }
-      const fromAddr = resp.data.sentFrom || `${testCategory}@noreply.vz.gay`;
+      const fromAddr = resp.data.sentFrom || resolveNotificationSender(categoryToSend);
+      const fromName =
+        resp.data.sentFromName || resolveNotificationSenderName(categoryToSend, locale);
       const toAddr = resp.data.sentTo || user.primaryEmail;
       setNotice(
         locale === 'id'
-          ? `Email uji coba dari ${fromAddr} berhasil dikirim ke ${toAddr}.`
-          : `Test email from ${fromAddr} was sent to ${toAddr}.`
+          ? `Email uji coba dari ${fromName} (${fromAddr}) berhasil dikirim ke ${toAddr}.`
+          : `Test email from ${fromName} (${fromAddr}) was sent to ${toAddr}.`
       );
     } finally {
       setSendingTest(false);
@@ -208,83 +275,144 @@ export function DataSettingsSection({
         </div>
       </SectionCard>
 
-      {/* 2b. Official Email Notifications (@noreply.vz.gay) */}
+      {/* 2b. Official Email Notifications & Subscription Preferences (@noreply.vz.gay) */}
       <SectionCard
-        title={locale === 'id' ? 'Notifikasi email resmi' : 'Official email notifications'}
+        title={
+          locale === 'id'
+            ? 'Notifikasi & preferensi email resmi'
+            : 'Official email notifications & preferences'
+        }
         subtitle={
           locale === 'id'
-            ? `Pemberitahuan otomatis Akun VZ dikirim ke ${user.primaryEmail} dari alamat resmi @noreply.vz.gay.`
-            : `Automated VZ Account alerts are sent to ${user.primaryEmail} from official @noreply.vz.gay addresses.`
+            ? `Email dikirim ke ${user.primaryEmail} dengan nama pengirim resmi sesuai bahasa akun Anda.`
+            : `Emails are delivered to ${user.primaryEmail} with verified sender names matching your account language.`
+        }
+        action={
+          <SecondaryButton onClick={() => setPreviewOpen(true)}>
+            <Eye className="h-4 w-4" />
+            <span>{locale === 'id' ? 'Pratinjau email' : 'Preview email'}</span>
+          </SecondaryButton>
         }
       >
-        <div className="divide-y divide-[#E8EAED] border-t border-[#E8EAED] dark:divide-[#2A303B] dark:border-[#2A303B]">
-          {[
-            {
-              address: 'security@noreply.vz.gay',
-              titleId: 'Peringatan keamanan & perangkat',
-              titleEn: 'Security & device alerts',
-              descId: 'Login baru, perubahan kata sandi, tautan akun, dan pencabutan sesi perangkat.',
-              descEn: 'New sign-ins, password changes, linked accounts, and device sign-outs.',
-            },
-            {
-              address: 'info@noreply.vz.gay',
-              titleId: 'Informasi akun & VZ Mail',
-              titleEn: 'Account info & VZ Mail',
-              descId: 'Pembaruan info pribadi, klaim nama pengguna permanen, dan aktivasi VZ Mail.',
-              descEn: 'Personal info updates, permanent username claim, and VZ Mail activation.',
-            },
-            {
-              address: 'billing@noreply.vz.gay',
-              titleId: 'Penagihan & faktur VZ Pay',
-              titleEn: 'VZ Pay billing & receipts',
-              descId: 'Pembaruan profil penagihan serta struk dan faktur digital VZ Pay.',
-              descEn: 'Billing profile updates and VZ Pay digital receipts and invoices.',
-            },
-            {
-              address: 'privacy@noreply.vz.gay',
-              titleId: 'Privasi & salinan data',
-              titleEn: 'Privacy & data exports',
-              descId: 'Perubahan profil publik serta konfirmasi pengunduhan salinan data.',
-              descEn: 'Public profile updates and personal data export confirmations.',
-            },
-          ].map((item) => (
-            <div
-              key={item.address}
-              className="flex flex-col gap-1 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="flex items-start gap-3">
-                <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
-                <div>
-                  <p className="text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
-                    {locale === 'id' ? item.titleId : item.titleEn}
-                  </p>
-                  <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                    {locale === 'id' ? item.descId : item.descEn}
-                  </p>
+        {/* Optional Subscription Channels (VZ News & VZ Promo) */}
+        <div className="border-t border-[#E8EAED] dark:border-[#2A303B]">
+          <div className="px-6 pt-4 pb-2">
+            <h3 className="text-xs font-semibold text-[#444746] dark:text-[#9AA0A6]">
+              {locale === 'id'
+                ? 'Langganan opsional (dapat diatur kapan saja)'
+                : 'Optional subscriptions (manage anytime)'}
+            </h3>
+          </div>
+          <div className="divide-y divide-[#E8EAED] dark:divide-[#2A303B]">
+            {optionalChannels.map((ch) => {
+              const cat = ch.category as OptionalSubscriptionCategory;
+              const enabled = cat === 'promo' ? emailPrefs.promo : emailPrefs.news;
+              const senderName = resolveNotificationSenderName(cat, locale);
+              return (
+                <div
+                  key={ch.category}
+                  className="flex items-start justify-between gap-4 px-6 py-3.5 sm:items-center"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#0B57D0] dark:text-[#8AB4F8]" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                        {senderName}
+                      </p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-[#5F6368] dark:text-[#9AA0A6]">
+                        {locale === 'id' ? ch.descId : ch.descEn}
+                      </p>
+                      <p className="mt-1 font-mono text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+                        {ch.defaultAddress}
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-sans">
+                          {enabled
+                            ? locale === 'id'
+                              ? 'Aktif'
+                              : 'Subscribed'
+                            : locale === 'id'
+                            ? 'Nonaktif'
+                            : 'Off'}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={enabled}
+                    disabled={savingEmailPref === cat}
+                    ariaLabel={
+                      locale === 'id'
+                        ? `Aktifkan atau nonaktifkan email ${senderName}`
+                        : `Toggle ${senderName} emails`
+                    }
+                    onChange={(next) => handleToggleEmailSubscription(cat, next)}
+                  />
                 </div>
-              </div>
-              <span className="pl-7 font-mono text-xs text-[#444746] dark:text-[#C4C7C5] sm:pl-0">
-                {item.address}
-              </span>
-            </div>
-          ))}
+              );
+            })}
+          </div>
+        </div>
 
-          <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="w-full sm:max-w-[260px]">
-              <FloatingSelect
-                label={locale === 'id' ? 'Pengirim uji coba' : 'Test sender'}
-                value={testCategory}
-                options={[
-                  { value: 'info', label: 'info@noreply.vz.gay' },
-                  { value: 'security', label: 'security@noreply.vz.gay' },
-                  { value: 'billing', label: 'billing@noreply.vz.gay' },
-                  { value: 'privacy', label: 'privacy@noreply.vz.gay' },
-                  { value: 'account', label: 'account@noreply.vz.gay' },
-                ]}
-                onChange={(e) => setTestCategory(e.target.value as NotificationCategory)}
-              />
-            </div>
-            <SecondaryButton disabled={sendingTest} onClick={handleSendTestEmail}>
+        {/* Mandatory Account & Billing Channels */}
+        <div className="border-t border-[#E8EAED] dark:border-[#2A303B]">
+          <div className="px-6 pt-4 pb-2">
+            <h3 className="text-xs font-semibold text-[#444746] dark:text-[#9AA0A6]">
+              {locale === 'id'
+                ? 'Notifikasi wajib keamanan & transaksi akun'
+                : 'Essential account security & billing alerts'}
+            </h3>
+          </div>
+          <div className="divide-y divide-[#E8EAED] dark:divide-[#2A303B]">
+            {mandatoryChannels.map((item) => {
+              const senderName = resolveNotificationSenderName(item.category, locale);
+              return (
+                <div
+                  key={item.category}
+                  className="flex flex-col gap-1 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#1F1F1F] dark:text-[#E8EAED]">
+                        {senderName}
+                      </p>
+                      <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                        {locale === 'id' ? item.descId : item.descEn}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 pl-7 text-xs text-[#5F6368] dark:text-[#9AA0A6] sm:shrink-0 sm:pl-0">
+                    <span className="font-mono text-[#444746] dark:text-[#C4C7C5]">
+                      {item.defaultAddress}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{locale === 'id' ? 'Wajib' : 'Required'}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Interactive Preview & Test Send Row */}
+        <div className="flex flex-col gap-3 border-t border-[#E8EAED] px-6 py-4 dark:border-[#2A303B] sm:flex-row sm:items-center sm:justify-between">
+          <div className="w-full sm:max-w-[340px]">
+            <FloatingSelect
+              label={locale === 'id' ? 'Kanal uji coba & pratinjau' : 'Test & preview channel'}
+              value={testCategory}
+              options={DASHBOARD_NOTIFICATION_CATEGORIES.map((cat) => ({
+                value: cat,
+                label: `${resolveNotificationSenderName(cat, locale)} · ${resolveNotificationSender(cat)}`,
+              }))}
+              onChange={(e) => setTestCategory(e.target.value as NotificationCategory)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SecondaryButton onClick={() => setPreviewOpen(true)}>
+              <Eye className="h-4 w-4" />
+              <span>{locale === 'id' ? 'Lihat pratinjau' : 'Preview'}</span>
+            </SecondaryButton>
+            <SecondaryButton disabled={sendingTest} onClick={() => handleSendTestEmail(testCategory)}>
               <Send className="h-4 w-4" />
               <span>
                 {sendingTest
@@ -336,6 +464,18 @@ export function DataSettingsSection({
           )}
         </div>
       </SectionCard>
+
+      {/* Interactive Email Preview Modal */}
+      <EmailPreviewModal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        user={user}
+        locale={locale}
+        category={testCategory}
+        onChangeCategory={setTestCategory}
+        sendingTest={sendingTest}
+        onSendTest={handleSendTestEmail}
+      />
 
       {/* Deactivation 2-step Confirmation Modal */}
       <ModalDialog

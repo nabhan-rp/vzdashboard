@@ -54,11 +54,16 @@ MAIL_FROM_INFO = "info@noreply.vz.gay"
 MAIL_FROM_BILLING = "billing@noreply.vz.gay"
 MAIL_FROM_PRIVACY = "privacy@noreply.vz.gay"
 MAIL_FROM_ACCOUNT = "account@noreply.vz.gay"
+MAIL_FROM_PROMO = "promo@noreply.vz.gay"
+MAIL_FROM_NEWS = "news@noreply.vz.gay"
+MAIL_FROM_COMMUNITY = "community@noreply.vz.gay"
+MAIL_REPLY_TO = "support@vz.gay"
 
 # ==============================================================================
-# 0. Cloudflare Email Sending (Workers Paid) — Transactional notifications
+# 0. Cloudflare Email Sending (Workers Paid) — Transactional & Subscribed Mail
 #    Uses the verified `noreply.vz.gay` sending subdomain (same setup as
-#    `vzaccounts`): security@, info@, billing@, privacy@, account@noreply.vz.gay.
+#    `vzaccounts`): security@, info@, billing@, privacy@, account@, promo@,
+#    news@, and community@noreply.vz.gay with localized From Display Names.
 #    Keeps apex `vz.gay` free for Spaceship mailbox and `@imy.li` for VZ Mail.
 # ==============================================================================
 [[send_email]]
@@ -184,9 +189,9 @@ service = "vzgreen"
 binding = "VZMENFESS"
 service = "vzmenfess"
 
-# [[services]]
-# binding = "VZFORUM"
-# service = "vzforum"
+[[services]]
+binding = "VZFORUM"
+service = "vzforum"
 
 [[services]]
 binding = "VZFITHEALTH"

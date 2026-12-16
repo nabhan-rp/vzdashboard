@@ -48,13 +48,27 @@ export interface CfExecutionContext {
   passThroughOnException(): void;
 }
 
+export interface CfEmailAddress {
+  email: string;
+  name?: string;
+}
+
+export interface CfEmailAttachment {
+  filename: string;
+  content: string | ArrayBuffer | ArrayBufferView;
+  contentType: string;
+  disposition?: 'attachment' | 'inline';
+}
+
 export interface CfSendEmailPayload {
-  to: string | string[];
-  from: string;
+  to: string | CfEmailAddress | Array<string | CfEmailAddress>;
+  from: string | CfEmailAddress;
   subject: string;
   text?: string;
   html?: string;
-  replyTo?: string;
+  replyTo?: string | CfEmailAddress;
+  headers?: Record<string, string>;
+  attachments?: CfEmailAttachment[];
 }
 
 export interface CfSendEmail {

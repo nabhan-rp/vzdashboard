@@ -41,6 +41,14 @@ import {
   type ThemePreference,
 } from './src/lib/dashboardCore';
 import {
+  isValidNotificationCategory,
+  renderUnsubscribeHtmlPage,
+  resolveNotificationSender,
+  resolveNotificationSenderName,
+  verifyUnsubscribeToken,
+  type NotificationCategory,
+} from './src/lib/emailNotifications';
+import {
   buildPlatformCatalogPayload,
   type ServiceUserSnapshot,
 } from './cloudflare/ecosystemAggregator';
@@ -74,6 +82,10 @@ interface PreviewDashboardState {
   oneTimeUsernameClaimedAt: string | null;
   preferredLocale: 'id' | 'en';
   preferredTheme: ThemePreference;
+  emailPreferences: {
+    promo: boolean;
+    news: boolean;
+  };
   deactivationRequestedAt: string | null;
   passwordHashSalt: string;
   passwordHash: string;
@@ -173,6 +185,10 @@ function createSeededState(): PreviewDashboardState {
     oneTimeUsernameClaimedAt: null,
     preferredLocale: 'id',
     preferredTheme: 'light',
+    emailPreferences: {
+      promo: false,
+      news: true,
+    },
     deactivationRequestedAt: null,
     passwordHashSalt: pw.salt,
     passwordHash: pw.hash,
@@ -403,6 +419,7 @@ function serializeDashboardUser(state: PreviewDashboardState) {
     oneTimeUsernameClaimedAt: state.oneTimeUsernameClaimedAt,
     preferredLocale: state.preferredLocale,
     preferredTheme: state.preferredTheme,
+    emailPreferences: state.emailPreferences,
     deactivationRequestedAt: state.deactivationRequestedAt,
     passwordEnabled: state.passwordEnabled,
     recoveryEmail: state.recoveryEmail,
@@ -1487,39 +1504,92 @@ async function startServer() {
 
   // Preferences, Export, Deactivation
   app.patch('/api/dashboard/preferences', (req, res) => {
-    const body = req.body as { locale?: 'id' | 'en'; theme?: ThemePreference };
+    const body = req.body as {
+      locale?: 'id' | 'en';
+      theme?: ThemePreference;
+      emailPromo?: boolean;
+      emailNews?: boolean;
+    };
     if (body.locale === 'id' || body.locale === 'en') state.preferredLocale = body.locale;
     if (body.theme === 'light' || body.theme === 'dark' || body.theme === 'system') {
       state.preferredTheme = body.theme;
+    }
+    if (typeof body.emailPromo === 'boolean') {
+      state.emailPreferences = { ...state.emailPreferences, promo: body.emailPromo };
+    }
+    if (typeof body.emailNews === 'boolean') {
+      state.emailPreferences = { ...state.emailPreferences, news: body.emailNews };
+    }
+    if (typeof body.emailPromo === 'boolean' || typeof body.emailNews === 'boolean') {
+      pushActivity(
+        state,
+        'email_preferences_update',
+        `Memperbarui preferensi email (Promo: ${state.emailPreferences.promo ? 'Aktif' : 'Nonaktif'}, Berita: ${state.emailPreferences.news ? 'Aktif' : 'Nonaktif'})`,
+        `Updated email preferences (Promo: ${state.emailPreferences.promo ? 'On' : 'Off'}, News: ${state.emailPreferences.news ? 'On' : 'Off'})`
+      );
     }
     res.json({ ok: true, user: serializeDashboardUser(state) });
   });
 
   app.post('/api/dashboard/notifications/test', (req, res) => {
     const body = (req.body || {}) as { category?: string };
-    const senderMap: Record<string, string> = {
-      security: 'security@noreply.vz.gay',
-      info: 'info@noreply.vz.gay',
-      billing: 'billing@noreply.vz.gay',
-      privacy: 'privacy@noreply.vz.gay',
-      account: 'account@noreply.vz.gay',
-    };
-    const category = body.category && senderMap[body.category] ? body.category : 'info';
-    const sentFrom = senderMap[category];
+    const category: NotificationCategory = isValidNotificationCategory(body.category)
+      ? body.category
+      : 'info';
+    const sentFrom = resolveNotificationSender(category);
+    const sentFromName = resolveNotificationSenderName(category, state.preferredLocale);
     pushActivity(
       state,
       'email_test',
-      `Mengirim email uji coba dari ${sentFrom}`,
-      `Sent test notification email from ${sentFrom}`
+      `Mengirim email uji coba dari ${sentFromName} (${sentFrom})`,
+      `Sent test notification email from ${sentFromName} (${sentFrom})`
     );
     res.json({
       ok: true,
       category,
       sentFrom,
+      sentFromName,
       sentTo: state.primaryEmail,
       previewMode: true,
     });
   });
+
+  const handleLocalUnsubscribe = async (req: express.Request, res: express.Response) => {
+    const token = String(req.query.token || '');
+    const secret = process.env.SESSION_SECRET || 'local-dev-unsubscribe-secret';
+    const verified = await verifyUnsubscribeToken({ token, secret });
+    if (!verified.valid) {
+      if (req.method === 'POST') {
+        res.status(400).json({ ok: false, error: 'INVALID_UNSUBSCRIBE_TOKEN' });
+        return;
+      }
+      res
+        .status(400)
+        .type('html')
+        .send(renderUnsubscribeHtmlPage({ locale: state.preferredLocale, success: false }));
+      return;
+    }
+    state.emailPreferences = {
+      ...state.emailPreferences,
+      [verified.category]: false,
+    };
+    if (req.method === 'POST') {
+      res.json({ ok: true, category: verified.category, subscribed: false });
+      return;
+    }
+    res
+      .status(200)
+      .type('html')
+      .send(
+        renderUnsubscribeHtmlPage({
+          locale: state.preferredLocale,
+          category: verified.category,
+          success: true,
+        })
+      );
+  };
+  app.get('/api/notifications/unsubscribe', handleLocalUnsubscribe);
+  app.post('/api/notifications/unsubscribe', handleLocalUnsubscribe);
 
   app.get('/api/dashboard/export', (_req, res) => {
     res.json({

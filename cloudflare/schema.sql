@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS dashboard_profiles (
   one_time_username_claimed_at TEXT DEFAULT NULL,
   preferred_locale TEXT NOT NULL DEFAULT 'id',
   preferred_theme TEXT NOT NULL DEFAULT 'system',
+  email_pref_promo INTEGER NOT NULL DEFAULT 0,
+  email_pref_news INTEGER NOT NULL DEFAULT 1,
   deactivation_requested_at TEXT DEFAULT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -36,6 +38,8 @@ CREATE TABLE IF NOT EXISTS dashboard_profiles (
 -- Existing D1 upgrade helper (run once if dashboard_profiles already exists):
 -- ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated INTEGER NOT NULL DEFAULT 0;
 -- ALTER TABLE dashboard_profiles ADD COLUMN vz_mail_activated_at TEXT DEFAULT NULL;
+-- ALTER TABLE dashboard_profiles ADD COLUMN email_pref_promo INTEGER NOT NULL DEFAULT 0;
+-- ALTER TABLE dashboard_profiles ADD COLUMN email_pref_news INTEGER NOT NULL DEFAULT 1;
 
 CREATE INDEX IF NOT EXISTS idx_dashboard_profiles_legacy_sub
   ON dashboard_profiles (legacy_auth0_sub);

@@ -96,6 +96,10 @@ export interface DashboardUser {
   oneTimeUsernameClaimedAt: string | null;
   preferredLocale: Locale;
   preferredTheme: ThemePreference;
+  emailPreferences: {
+    promo: boolean;
+    news: boolean;
+  };
   deactivationRequestedAt: string | null;
   // Security fields synced with accounts.vz.gay
   passwordEnabled: boolean;
@@ -281,6 +285,11 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     EMAIL_SERVICE_UNAVAILABLE: 'Layanan pengiriman email notifikasi belum aktif pada lingkungan ini.',
     EMAIL_RATE_LIMITED: 'Batas pengiriman email uji coba tercapai. Coba lagi dalam 10 menit.',
     EMAIL_SEND_FAILED: 'Email notifikasi gagal dikirim. Silakan coba lagi sebentar.',
+    EMAIL_UNSUBSCRIBED: 'Penerima telah menonaktifkan langganan kanal email ini.',
+    ATTACHMENT_TYPE_NOT_ALLOWED: 'Tipe berkas lampiran tidak diizinkan (gunakan PDF, PNG, JPG, TXT, atau CSV).',
+    ATTACHMENT_TOO_LARGE: 'Total ukuran lampiran melebihi batas maksimum 3,5 MB.',
+    TOO_MANY_ATTACHMENTS: 'Jumlah lampiran melebihi batas maksimum 3 berkas per email.',
+    INVALID_ATTACHMENT_CONTENT: 'Isi berkas lampiran tidak valid.',
     DEFAULT: 'Terjadi kendala saat menyimpan perubahan. Silakan coba lagi.',
   },
   en: {
@@ -331,6 +340,11 @@ const ERROR_MESSAGES: Record<Locale, Record<string, string>> = {
     EMAIL_SERVICE_UNAVAILABLE: 'Notification email delivery is not enabled in this environment yet.',
     EMAIL_RATE_LIMITED: 'Test email limit reached. Please try again in 10 minutes.',
     EMAIL_SEND_FAILED: 'Could not deliver the notification email. Please try again shortly.',
+    EMAIL_UNSUBSCRIBED: 'Recipient has opted out of this email channel.',
+    ATTACHMENT_TYPE_NOT_ALLOWED: 'Attachment type is not permitted (allowed: PDF, PNG, JPG, TXT, CSV).',
+    ATTACHMENT_TOO_LARGE: 'Total attachment size exceeds the 3.5 MB limit.',
+    TOO_MANY_ATTACHMENTS: 'Maximum of 3 attachments per email exceeded.',
+    INVALID_ATTACHMENT_CONTENT: 'Invalid attachment payload.',
     DEFAULT: 'Something went wrong while saving changes. Please try again.',
   },
 };
